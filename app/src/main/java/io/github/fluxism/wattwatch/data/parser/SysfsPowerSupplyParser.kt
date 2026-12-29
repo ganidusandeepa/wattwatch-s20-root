@@ -26,6 +26,15 @@ data class SysfsPowerTelemetry(
     val inputMaxVoltageVolts: Double? = null,
     val inputMaxCurrentMa: Double? = null,
     val inputMaxPowerWatts: Double? = null,
+    val hvChargerStatusCode: String? = null,
+    val hvChargerLabel: String? = null,
+    val pdMaxChargePowerWatts: Double? = null,
+    val maxChargePowerWatts: Double? = null,
+    val chargingEnabled: Boolean? = null,
+    val slateModeActive: Boolean? = null,
+    val accInstalled: Boolean = false,
+    val accRunning: Boolean = false,
+    val accSummary: String? = null,
     val isFromSysfs: Boolean = false,
 )
 
@@ -64,12 +73,24 @@ object SysfsPowerSupplyParser {
 
         val supplies = LinkedHashMap<String, MutableMap<String, String>>()
         var secLiveLine: String? = null
+        var secHvLine: String? = null
+        var accStatusLine: String? = null
         for (line in raw.lineSequence()) {
             val trimmed = line.trim()
             if (trimmed.isEmpty()) continue
-            if (trimmed.startsWith("SEC_LIVE|")) {
-                secLiveLine = trimmed.removePrefix("SEC_LIVE|")
-                continue
+            when {
+                trimmed.startsWith("SEC_LIVE|") -> {
+                    secLiveLine = trimmed.removePrefix("SEC_LIVE|")
+                    continue
+                }
+                trimmed.startsWith("SEC_HV|") -> {
+                    secHvLine = trimmed.removePrefix("SEC_HV|")
+                    continue
+                }
+                trimmed.startsWith("ACC_STATUS|") -> {
+                    accStatusLine = trimmed.removePrefix("ACC_STATUS|")
+                    continue
+                }
             }
             val sep = trimmed.indexOf('|')
             if (sep <= 0) continue
@@ -82,7 +103,9 @@ object SysfsPowerSupplyParser {
             if (value.isEmpty()) continue
             supplies.getOrPut(supplyName) { LinkedHashMap() }[key] = value
         }
-        if (supplies.isEmpty() && secLiveLine == null) return SysfsPowerTelemetry()
+        if (supplies.isEmpty() && secLiveLine == null && secHvLine == null && accStatusLine == null) {
+            return SysfsPowerTelemetry()
+        }
 
         // 1. Resolve battery / fuel-gauge readings
         val orderedBatteryNodes = buildList {
@@ -201,9 +224,10 @@ object SysfsPowerSupplyParser {
                 val iinMa = match.groupValues[2].toDoubleOrNull() ?: 0.0
                 val isysMa = match.groupValues[4].toDoubleOrNull() ?: 0.0
                 if (vinMv in 3000.0..28000.0 && iinMa in 10.0..12000.0) {
-                    inputVoltageV = vinMv / 1000.0
+                    val vVolts = vinMv / 1000.0
+                    inputVoltageV = vVolts
                     inputCurrentMa = iinMa
-                    inputPowerW = (inputVoltageV!! * iinMa) / 1000.0
+                    inputPowerW = (vVolts * iinMa) / 1000.0
                     inputNode = "sec-battery"
                     inputLabel = "Live Charger"
                     isInputLive = true
@@ -255,6 +279,44 @@ object SysfsPowerSupplyParser {
             }
         }
 
+        // Decode Samsung hv_charger_status & SEC_HV dmesg negotiated PD power
+        val battProps = supplies["battery"] ?: supplies["sec-battery"]
+        val hvCode = battProps?.get("hv_charger_status")?.trim()
+        var pdMaxPowerW: Double? = null
+        var maxChargePowerW: Double? = null
+        secHvLine?.let { hvLine ->
+            val m = SEC_HV_REGEX.find(hvLine)
+            if (m != null) {
+                val pdMw = m.groupValues[2].toDoubleOrNull() ?: 0.0
+                val maxMw = m.groupValues[3].toDoubleOrNull() ?: 0.0
+                if (pdMw > 0.0) pdMaxPowerW = pdMw / 1000.0
+                if (maxMw > 0.0) maxChargePowerW = maxMw / 1000.0
+            }
+        }
+        val hvLabel = hvChargerLabel(hvCode)
+        val chargingEnabled = battProps?.get("charging_enabled")?.toIntOrNull()?.let { it != 0 }
+        val slateModeActive = battProps?.get("batt_slate_mode")?.toIntOrNull()?.let { it != 0 }
+
+        var accInstalled = false
+        var accRunning = false
+        var accSummary: String? = null
+        accStatusLine?.let { accLine ->
+            accInstalled = true
+            val parts = accLine.split('|')
+            accRunning = parts.getOrNull(0)?.trim() == "1"
+            val capRaw = parts.getOrNull(1)?.trim().orEmpty()
+            val mccRaw = parts.getOrNull(2)?.trim().orEmpty()
+            val summaryParts = ArrayList<String>()
+            val capTokens = capRaw.removeSurrounding("(", ")").split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (capTokens.size >= 4) {
+                summaryParts.add("Pause ${capTokens[3]}% / Resume ${capTokens[2]}%")
+            }
+            if (mccRaw.isNotBlank() && mccRaw != "0") {
+                summaryParts.add("MCC ${mccRaw}mA")
+            }
+            accSummary = summaryParts.joinToString(" · ").ifBlank { null }
+        }
+
         val hasData = battVoltageV != null || battCurrentMa != null || inputPowerW != null || maxPowerW != null
         return SysfsPowerTelemetry(
             batteryVoltageVolts = battVoltageV,
@@ -275,6 +337,15 @@ object SysfsPowerSupplyParser {
             inputMaxVoltageVolts = maxVoltageV,
             inputMaxCurrentMa = maxCurrentMa,
             inputMaxPowerWatts = maxPowerW,
+            hvChargerStatusCode = hvCode,
+            hvChargerLabel = hvLabel,
+            pdMaxChargePowerWatts = pdMaxPowerW,
+            maxChargePowerWatts = maxChargePowerW,
+            chargingEnabled = chargingEnabled,
+            slateModeActive = slateModeActive,
+            accInstalled = accInstalled,
+            accRunning = accRunning,
+            accSummary = accSummary,
             isFromSysfs = hasData,
         )
     }
@@ -329,7 +400,20 @@ object SysfsPowerSupplyParser {
         }
     }
 
+    fun hvChargerLabel(code: String?): String? = when (code?.trim()) {
+        "0" -> "Normal (5V)"
+        "1" -> "Fast 15W (AFC/PD)"
+        "2" -> "Fast 20W (AFC 12V)"
+        "3" -> "Super Fast 25W (SFC/PPS)"
+        "4" -> "Super Fast 45W (SFC 2.0)"
+        else -> null
+    }
+
     private val SEC_LIVE_REGEX = Regex(
         """Input\((\d+)mV,\s*(\d+)mA\),\s*Output\((-?\d+)mA\),\s*ISys\((-?\d+)mA\)"""
+    )
+
+    private val SEC_HV_REGEX = Regex(
+        """HV_CHARGER_STATUS\((\d+)\)\s+pd max charge power\((\d+)\),\s*max_charge_power\((\d+)\)"""
     )
 }

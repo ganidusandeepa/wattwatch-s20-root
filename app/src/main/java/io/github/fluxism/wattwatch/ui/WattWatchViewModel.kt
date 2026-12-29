@@ -290,6 +290,34 @@ class WattWatchViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setChargingEnabled(enabled: Boolean) {
+        val current = _uiState.value
+        val svc = shizuku.currentServiceOrNull()
+        if (svc == null || (current.shizukuStatus as? ShizukuStatus.Connected)?.isRoot != true) {
+            _uiState.update { it.copy(snackbarMessage = "Connect direct root to toggle charging bypass.") }
+            return
+        }
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { svc.setChargingEnabled(enabled) }.getOrDefault(false)
+            }
+            val accNote = if (current.latestBattery?.accRunning == true) {
+                " (Note: ACC is running and may override this.)"
+            } else ""
+            _uiState.update { st ->
+                val updatedBatt = if (ok) st.latestBattery?.copy(chargingEnabled = enabled) else st.latestBattery
+                st.copy(
+                    latestBattery = updatedBatt,
+                    snackbarMessage = if (ok) {
+                        (if (enabled) "Charging enabled." else "Charging paused (bypass).") + accNote
+                    } else {
+                        "Failed to write /sys/class/power_supply/battery/charging_enabled."
+                    },
+                )
+            }
+        }
+    }
+
     fun selectTab(tab: AppTab) {
         _uiState.update { it.copy(selectedTab = tab) }
     }

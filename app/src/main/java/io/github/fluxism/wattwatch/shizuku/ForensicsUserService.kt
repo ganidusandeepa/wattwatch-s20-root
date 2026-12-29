@@ -305,6 +305,15 @@ class ForensicsUserService() : IForensicsService.Stub() {
         return if (sb.isNotEmpty()) sb.toString() else null
     }
 
+    override fun setChargingEnabled(enabled: Boolean): Boolean {
+        val node = File("/sys/class/power_supply/battery/charging_enabled")
+        if (!node.exists()) return false
+        return runCatching {
+            node.writeText(if (enabled) "1" else "0")
+            true
+        }.getOrDefault(false)
+    }
+
     private fun appendRootModulesSnapshot(sb: StringBuilder, maxLen: Int) {
         val modulesDir = File("/data/adb/modules")
         val moduleIds = LinkedHashSet<String>()

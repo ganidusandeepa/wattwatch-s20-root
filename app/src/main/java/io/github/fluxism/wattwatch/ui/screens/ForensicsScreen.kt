@@ -477,7 +477,9 @@ fun ForensicsScreen(
                                     help = HelpTopic.CHARGE,
                                     label = "Cycles",
                                     value = bh.cycleCount?.toString() ?: "—",
-                                    subtext = bh.hvChargerStatus?.let { "HV: $it" } ?: "sec-battery",
+                                    subtext = bh.hvChargerStatus?.let {
+                                        io.github.fluxism.wattwatch.data.parser.SysfsPowerSupplyParser.hvChargerLabel(it) ?: "HV: $it"
+                                    } ?: "sec-battery",
                                     modifier = Modifier.weight(1f),
                                 )
                                 MetricWell(

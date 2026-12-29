@@ -412,6 +412,106 @@ fun LivePulseScreen(
                     )
                 }
 
+                // Samsung hv_charger_status protocol + PD max charge power
+                if (latest?.hvChargerLabel != null || latest?.pdMaxChargePowerWatts != null) {
+                    Spacer(Modifier.height(12.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        latest.hvChargerLabel?.let { proto ->
+                            val isSfc = proto.contains("Super Fast")
+                            StatusPill(
+                                text = proto,
+                                fgColor = if (isSfc) WattColors.Emerald else WattColors.Cobalt,
+                                bgColor = if (isSfc) WattColors.EmeraldSoft else WattColors.CobaltSoft,
+                                icon = Icons.Rounded.Bolt,
+                            )
+                        }
+                        latest.pdMaxChargePowerWatts?.let { pdW ->
+                            StatusPill(
+                                text = "PD max ${"%.1f".format(pdW)} W",
+                                fgColor = WattColors.InkSecondary,
+                                bgColor = WattColors.SurfaceMuted,
+                            )
+                        }
+                    }
+                }
+
+                // ACC (acc-with-webui) status & MinsOS battery/charging_enabled bypass toggle
+                if (latest != null && (latest.chargingEnabled != null || latest.accInstalled || latest.accRunning)) {
+                    Spacer(Modifier.height(14.dp))
+                    Surface(
+                        color = WattColors.CanvasBg,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, WattColors.BorderHairline),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (latest.chargingEnabled != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (latest.chargingEnabled) "Charging Enabled" else "Charging Paused (Bypass)",
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                color = if (latest.chargingEnabled) WattColors.InkPrimary else WattColors.Amber,
+                                            ),
+                                        )
+                                        Text(
+                                            text = "Direct MinsOS switch: battery/charging_enabled",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = WattColors.InkMuted),
+                                        )
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    androidx.compose.material3.Switch(
+                                        checked = latest.chargingEnabled,
+                                        onCheckedChange = viewModel::setChargingEnabled,
+                                        colors = androidx.compose.material3.SwitchDefaults.colors(
+                                            checkedThumbColor = WattColors.SurfaceCard,
+                                            checkedTrackColor = WattColors.Emerald,
+                                            uncheckedThumbColor = WattColors.SurfaceCard,
+                                            uncheckedTrackColor = WattColors.SurfaceHover,
+                                            uncheckedBorderColor = WattColors.BorderStrong,
+                                        ),
+                                    )
+                                }
+                            }
+                            if (latest.accInstalled || latest.accRunning) {
+                                val accLabel = buildString {
+                                    append(if (latest.accRunning) "ACC active" else "ACC installed (stopped)")
+                                    latest.accSummary?.let { append(" · $it") }
+                                }
+                                Text(
+                                    text = accLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = if (latest.accRunning) WattColors.CobaltDark else WattColors.InkMuted,
+                                    ),
+                                )
+                                if (latest.accRunning) {
+                                    Text(
+                                        text = "ACC manages charging limits & may override manual toggles.",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = WattColors.InkMuted),
+                                    )
+                                }
+                            }
+                            if (latest.slateModeActive == true) {
+                                Text(
+                                    text = "Samsung batt_slate_mode is active (charging bypassed).",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = WattColors.Amber),
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(18.dp))
                 LivePowerSparkline(samples = state.batteryHistory)
                 Spacer(Modifier.height(18.dp))

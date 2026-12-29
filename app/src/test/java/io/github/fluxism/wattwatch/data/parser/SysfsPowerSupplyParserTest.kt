@@ -126,4 +126,30 @@ class SysfsPowerSupplyParserTest {
         assertNull(staticResult.inputPowerWatts)
         assertEquals(33.0, staticResult.inputMaxPowerWatts!!, 0.01)
     }
+
+    @Test
+    fun parsesHvChargerStatusSecHvChargingEnabledAndAccStatus() {
+        val raw = """
+            battery|type=Battery
+            battery|status=Charging
+            battery|batt_voltage_now=4100000
+            battery|batt_current_ua_now=3500000
+            battery|hv_charger_status=3
+            battery|charging_enabled=1
+            battery|batt_slate_mode=0
+            SEC_HV|[ 200.12] sec_battery_sysfs: HV_CHARGER_STATUS(3) pd max charge power(25000), max_charge_power(25000)
+            ACC_STATUS|1|(5 101 70 75 false)|2000|battery/batt_slate_mode 0 1
+        """.trimIndent()
+
+        val result = SysfsPowerSupplyParser.parse(raw)
+        assertEquals("3", result.hvChargerStatusCode)
+        assertEquals("Super Fast 25W (SFC/PPS)", result.hvChargerLabel)
+        assertEquals(25.0, result.pdMaxChargePowerWatts!!, 0.01)
+        assertEquals(25.0, result.maxChargePowerWatts!!, 0.01)
+        assertEquals(true, result.chargingEnabled)
+        assertEquals(false, result.slateModeActive)
+        assertTrue(result.accInstalled)
+        assertTrue(result.accRunning)
+        assertEquals("Pause 75% / Resume 70% · MCC 2000mA", result.accSummary)
+    }
 }

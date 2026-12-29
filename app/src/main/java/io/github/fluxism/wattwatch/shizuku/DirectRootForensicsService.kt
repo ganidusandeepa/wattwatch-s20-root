@@ -171,7 +171,7 @@ class DirectRootForensicsService : IForensicsService.Stub() {
             for d in /sys/class/power_supply/*; do
               [ -d "${'$'}d" ] || continue
               s=${'$'}{d##*/}
-              for k in type online present status voltage_now voltage_avg batt_voltage_now voltage_max input_voltage_regulation current_now current_avg batt_current_ua_now batt_current_ua_avg input_current_now input_current_limit current_max power_now temp batt_temp charge_counter; do
+              for k in type online present status voltage_now voltage_avg batt_voltage_now voltage_max input_voltage_regulation current_now current_avg batt_current_ua_now batt_current_ua_avg input_current_now input_current_limit current_max power_now temp batt_temp charge_counter hv_charger_status charging_enabled batt_slate_mode; do
                 if [ -r "${'$'}d/${'$'}k" ]; then
                   v=""
                   read -r v < "${'$'}d/${'$'}k" 2>/dev/null
@@ -183,14 +183,50 @@ class DirectRootForensicsService : IForensicsService.Stub() {
               done
             done
             case "${'$'}batt_status" in
-              Charging|Full|charging|full)
-                dm=$(dmesg 2>/dev/null | grep 'batt_current_ua_now - Input(' | tail -n1)
-                [ -n "${'$'}dm" ] && printf 'SEC_LIVE|%s\n' "${'$'}dm"
+              Charging|Full|charging|full|"Not charging")
+                dm=$(dmesg 2>/dev/null | grep -E 'batt_current_ua_now - Input\(|HV_CHARGER_STATUS\(' | tail -n 10)
+                if [ -n "${'$'}dm" ]; then
+                  live=$(printf '%s\n' "${'$'}dm" | grep 'batt_current_ua_now - Input(' | tail -n1)
+                  [ -n "${'$'}live" ] && printf 'SEC_LIVE|%s\n' "${'$'}live"
+                  hv=$(printf '%s\n' "${'$'}dm" | grep 'HV_CHARGER_STATUS(' | tail -n1)
+                  [ -n "${'$'}hv" ] && printf 'SEC_HV|%s\n' "${'$'}hv"
+                fi
+                acc_run=0
+                if [ -r /dev/.vr25/acc/accd.pid ]; then
+                  read -r apid < /dev/.vr25/acc/accd.pid 2>/dev/null
+                  [ -n "${'$'}apid" ] && [ -d "/proc/${'$'}apid" ] && acc_run=1
+                fi
+                if [ "${'$'}acc_run" = "0" ] && pgrep -f 'accd\.sh' >/dev/null 2>&1; then
+                  acc_run=1
+                fi
+                acc_installed=0
+                acc_cfg="/data/adb/vr25/acc-data/config.txt"
+                acc_cap=""; acc_mcc=""; acc_sw=""
+                if [ -d /data/adb/modules/acc ] || [ -r "${'$'}acc_cfg" ]; then
+                  acc_installed=1
+                  if [ -r "${'$'}acc_cfg" ]; then
+                    while IFS='=' read -r ck cv; do
+                      case "${'$'}ck" in
+                        capacity) acc_cap="${'$'}cv" ;;
+                        maxChargingCurrent) acc_mcc="${'$'}cv" ;;
+                        chargingSwitch) acc_sw="${'$'}cv" ;;
+                      esac
+                    done < "${'$'}acc_cfg"
+                  fi
+                fi
+                if [ "${'$'}acc_installed" = "1" ] || [ "${'$'}acc_run" = "1" ]; then
+                  printf 'ACC_STATUS|%s|%s|%s|%s\n' "${'$'}acc_run" "${'$'}acc_cap" "${'$'}acc_mcc" "${'$'}acc_sw"
+                fi
                 ;;
             esac
         """.trimIndent()
-        val out = fastShell.exec(cmd, timeoutMs = 4_000L)
+        val out = fastShell.exec(cmd, timeoutMs = 4_500L)
         return out.takeIf { it.isNotBlank() }
+    }
+
+    override fun setChargingEnabled(enabled: Boolean): Boolean {
+        val v = if (enabled) "1" else "0"
+        return fastShell.execExit("echo $v > /sys/class/power_supply/battery/charging_enabled") == 0
     }
 
     /**

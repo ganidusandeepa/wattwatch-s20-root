@@ -24,6 +24,14 @@ data class BatteryTelemetrySample(
     val inputMaxVoltageVolts: Double? = null,
     val inputMaxCurrentMa: Double? = null,
     val inputMaxPowerWatts: Double? = null,
+    val hvChargerLabel: String? = null,
+    val pdMaxChargePowerWatts: Double? = null,
+    val maxChargePowerWatts: Double? = null,
+    val chargingEnabled: Boolean? = null,
+    val slateModeActive: Boolean? = null,
+    val accInstalled: Boolean = false,
+    val accRunning: Boolean = false,
+    val accSummary: String? = null,
 )
 
 data class ActiveWakeLock(

@@ -50,4 +50,7 @@ interface IForensicsService {
 
     // Optional root-only kernel battery health, per-UID stats, root modules, and kernel modules
     String readKernelDiagnosticsSnapshot() = 18;
+
+    // Optional root-only charging bypass toggle (/sys/class/power_supply/battery/charging_enabled)
+    boolean setChargingEnabled(boolean enabled) = 19;
 }

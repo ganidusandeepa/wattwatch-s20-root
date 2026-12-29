@@ -923,7 +923,10 @@ class ForensicsRepository(
                 bh.capacityMaxPct?.let { appendLine("- **Max Capacity Ratio:** $it%") }
                 bh.cycleCount?.let { appendLine("- **Charge Cycles:** $it") }
                 bh.fullCapNomMah?.let { appendLine("- **Nominal Full Capacity:** $it mAh") }
-                bh.hvChargerStatus?.let { appendLine("- **HV Charger Status:** `$it`") }
+                bh.hvChargerStatus?.let {
+                    val label = io.github.fluxism.wattwatch.data.parser.SysfsPowerSupplyParser.hvChargerLabel(it) ?: it
+                    appendLine("- **HV Charger Status:** $label (`$it`)")
+                }
                 if (bh.chargerPowerBuckets.isNotEmpty()) {
                     val buckets = bh.chargerPowerBuckets.take(10)
                         .joinToString(", ") { "${"%.1f".format(it.powerMw / 1000.0)}W (${it.count}x)" }
