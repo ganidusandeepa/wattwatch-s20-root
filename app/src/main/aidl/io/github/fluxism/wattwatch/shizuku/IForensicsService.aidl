@@ -44,4 +44,10 @@ interface IForensicsService {
 
     // Bounded Logcat snapshot for one live process
     String readProcessLogs(int pid, int uid, String processName) = 16;
+
+    // Optional root-only raw /sys/class/power_supply snapshot ("supply|key=value" lines)
+    String readPowerSupplySnapshot() = 17;
+
+    // Optional root-only kernel battery health, per-UID stats, root modules, and kernel modules
+    String readKernelDiagnosticsSnapshot() = 18;
 }

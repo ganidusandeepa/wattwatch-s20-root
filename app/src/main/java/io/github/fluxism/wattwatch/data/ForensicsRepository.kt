@@ -32,6 +32,8 @@ import io.github.fluxism.wattwatch.data.parser.BatteryStatsCheckinParser
 import io.github.fluxism.wattwatch.data.parser.CpuInfoParser
 import io.github.fluxism.wattwatch.data.parser.CrashEventParser
 import io.github.fluxism.wattwatch.data.parser.JobSchedulerDumpParser
+import io.github.fluxism.wattwatch.data.parser.KernelBatteryReport
+import io.github.fluxism.wattwatch.data.parser.KernelBatteryReportParser
 import io.github.fluxism.wattwatch.data.parser.OffenderScorer
 import io.github.fluxism.wattwatch.data.parser.PowerDumpParser
 import io.github.fluxism.wattwatch.data.parser.SnapshotDeltaCalculator
@@ -65,6 +67,7 @@ data class FullForensicsSnapshot(
     val apps: List<AppForensicsEntry>,
     val alerts: List<DiagnosticAlert>,
     val lastUpdatedMs: Long,
+    val kernelReport: KernelBatteryReport = KernelBatteryReport(),
 )
 
 /**
@@ -248,6 +251,11 @@ class ForensicsRepository(
                     parseSysKernelWakeups(raw)
                 } else emptyList()
             }
+            val kernelReportDef = async {
+                val uid = runCatching { svc.privilegeUid }.getOrDefault(2000)
+                val raw = runCatching { svc.readKernelDiagnosticsSnapshot() }.getOrNull()
+                KernelBatteryReportParser.parse(raw, isRoot = uid == 0)
+            }
             val suspendedSvcDef = async {
                 runCatching {
                     svc.suspendedPackages.mapNotNull(SuspendedPackagesParser::decodeEntry)
@@ -303,6 +311,7 @@ class ForensicsRepository(
             )
 
             val alerts = buildDiagnosticAlerts(powerState, batteryStats, apps, events)
+            val kernelReport = kernelReportDef.await()
 
             FullForensicsSnapshot(
                 powerState = powerState,
@@ -316,6 +325,7 @@ class ForensicsRepository(
                 apps = apps,
                 alerts = alerts,
                 lastUpdatedMs = System.currentTimeMillis(),
+                kernelReport = kernelReport,
             )
         }
     }
@@ -850,14 +860,56 @@ class ForensicsRepository(
 
     fun buildMarkdownReport(snapshot: FullForensicsSnapshot): String {
         val bs = snapshot.batteryStats
+        val kr = snapshot.kernelReport
         return buildString {
-            appendLine("# WattWatch Forensics Report")
+            appendLine("# WattWatch Full Battery & Kernel Report")
+            appendLine()
+            appendLine("> **Measurement note:** CPU ticks, frequency-state residency, I/O bytes, wakeup counts, and fuel-gauge telemetry are exact kernel counters. SM8250 lacks per-app hardware power rails, so per-app mAh values are modeled estimates from `batterystats`.")
+            if (kr.sourcesRead.isNotEmpty()) {
+                appendLine("> **Kernel sources:** ${kr.sourcesRead.joinToString(", ")}")
+            }
             appendLine()
             appendLine("## Battery Summary (Since Last Charge)")
             appendLine("- **Total Discharge:** ${bs.totalDischargeMah} mAh (Screen-Off: ${bs.screenOffDischargeMah} mAh, Deep Doze: ${bs.deepDozeDischargeMah} mAh)")
             appendLine("- **Deep Sleep Ratio:** ${"%.1f".format(bs.deepSleepPctOfScreenOff)}% (${OffenderScorer.formatCompactDuration(bs.deepSleepMs)} asleep / ${OffenderScorer.formatCompactDuration(bs.screenOffRealtimeMs)} screen-off)")
             appendLine("- **Total Partial Wakelock Time:** ${OffenderScorer.formatCompactDuration(bs.totalPartialWakeLockMs)}")
             appendLine("- **Wakefulness:** ${snapshot.powerState.wakefulness} | Active Wakelocks: ${snapshot.powerState.activeWakeLocks.size}")
+            val bh = kr.batteryHealth
+            if (bh.asocPct != null || bh.cycleCount != null || bh.fullCapNomMah != null || bh.hvChargerStatus != null) {
+                appendLine()
+                appendLine("## Hardware Battery Health & Charger History")
+                bh.asocPct?.let { appendLine("- **ASOC (Health):** $it%") }
+                bh.capacityMaxPct?.let { appendLine("- **Max Capacity Ratio:** $it%") }
+                bh.cycleCount?.let { appendLine("- **Charge Cycles:** $it") }
+                bh.fullCapNomMah?.let { appendLine("- **Nominal Full Capacity:** $it mAh") }
+                bh.hvChargerStatus?.let { appendLine("- **HV Charger Status:** `$it`") }
+                if (bh.chargerPowerBuckets.isNotEmpty()) {
+                    val buckets = bh.chargerPowerBuckets.take(10)
+                        .joinToString(", ") { "${"%.1f".format(it.powerMw / 1000.0)}W (${it.count}x)" }
+                    appendLine("- **Recorded Charger Power Buckets (`cisd_power_data`):** $buckets")
+                }
+            }
+            appendLine()
+            appendLine("## Root Modules & Daemons")
+            if (kr.rootModules.isEmpty()) {
+                appendLine(if (kr.isRootAvailable) "- No modules or active root daemons detected." else "- Requires Shizuku running as root (UID 0) to inspect `/data/adb/modules` and root daemon `/proc` entries.")
+            } else {
+                kr.rootModules.forEach { mod ->
+                    val status = when {
+                        mod.pendingRemove -> "pending remove"
+                        !mod.enabled -> "disabled"
+                        mod.matchedProcesses.isNotEmpty() -> "active (${mod.matchedProcesses.size} proc)"
+                        else -> "enabled (in-process / idle)"
+                    }
+                    val details = buildList {
+                        add(status)
+                        if (mod.totalCpuMs > 0L) add("CPU ${OffenderScorer.formatCompactDuration(mod.totalCpuMs)}")
+                        if (mod.totalRssMb > 0.1) add("RAM ${"%.1f".format(mod.totalRssMb)} MB")
+                        if (mod.totalIoBytes > 0L) add("I/O ${KernelBatteryReportParser.formatBytes(mod.totalIoBytes)}")
+                    }.joinToString(" · ")
+                    appendLine("- **${mod.name}** (`${mod.id}` ${mod.version}) — $details")
+                }
+            }
             appendLine()
             appendLine("## Active Wakelocks")
             if (snapshot.powerState.activeWakeLocks.isEmpty()) {
@@ -869,13 +921,30 @@ class ForensicsRepository(
                 }
             }
             appendLine()
-            appendLine("## Top Offenders")
-            snapshot.apps.take(10).forEachIndexed { idx, app ->
+            appendLine("## Full Per-App Battery Usage")
+            snapshot.apps.sortedByDescending { it.energyMah }.take(25).forEachIndexed { idx, app ->
+                val ku = kr.uidUsageByUid[app.uid]
+                val kernelExtra = if (ku != null) {
+                    buildList {
+                        if (ku.totalCpuMs > 0L) add("kCPU ${OffenderScorer.formatCompactDuration(ku.totalCpuMs)}")
+                        if (ku.freqHighMs > 0L) add("${"%.0f".format(ku.highFreqPct)}% high-freq")
+                        if (ku.totalIoBytes > 0L) add("I/O ${KernelBatteryReportParser.formatBytes(ku.totalIoBytes)}")
+                    }.joinToString(" · ")
+                } else ""
                 appendLine(
-                    "${idx + 1}. **${app.appName}** (`${app.packageName}`) — Score **${app.offenderScore}/100** · " +
-                        "${"%.1f".format(app.energyMah)} mAh · WL ${OffenderScorer.formatCompactDuration(app.cumulativeWakeLockMs)} · " +
-                        "${app.alarmWakeups} wakeups · ${"%.0f".format(app.totalRamMb)} MB"
+                    "${idx + 1}. **${app.appName}** (`${app.packageName}`) — " +
+                        "${"%.1f".format(app.energyMah)} mAh · Score ${app.offenderScore}/100 · " +
+                        "WL ${OffenderScorer.formatCompactDuration(app.cumulativeWakeLockMs)} · " +
+                        "${app.alarmWakeups} wakeups" +
+                        if (kernelExtra.isNotEmpty()) " · $kernelExtra" else ""
                 )
+            }
+            if (kr.kernelModules.isNotEmpty()) {
+                appendLine()
+                appendLine("## Loaded Kernel Modules (`/proc/modules`)")
+                kr.kernelModules.take(20).forEach { kmod ->
+                    appendLine("- `${kmod.name}` (${KernelBatteryReportParser.formatBytes(kmod.sizeBytes)}, refs=${kmod.refCount}, ${kmod.state})")
+                }
             }
         }
     }

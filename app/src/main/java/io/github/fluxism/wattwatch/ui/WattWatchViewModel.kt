@@ -19,6 +19,7 @@ import io.github.fluxism.wattwatch.monitor.SleepWatchdogService
 import io.github.fluxism.wattwatch.shizuku.ProcessSnapshot
 import io.github.fluxism.wattwatch.shizuku.AppPolicyState
 import io.github.fluxism.wattwatch.shizuku.ShizukuStatus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class AppTab(val label: String) {
     PULSE("Pulse"),
@@ -54,6 +56,7 @@ enum class ProcessSort(val label: String) {
 }
 
 enum class ForensicsSubTab(val label: String) {
+    FULL_REPORT("Full Report"),
     APP_WAKELOCKS("App Wakelocks"),
     KERNEL_WAKEUPS("Kernel"),
     ALARMS("Alarms"),
@@ -72,7 +75,7 @@ data class WattWatchUiState(
     val processQuery: String = "",
     val processFilter: ProcessFilter = ProcessFilter.ALL,
     val processSort: ProcessSort = ProcessSort.OFFENDER,
-    val forensicsSubTab: ForensicsSubTab = ForensicsSubTab.APP_WAKELOCKS,
+    val forensicsSubTab: ForensicsSubTab = ForensicsSubTab.FULL_REPORT,
     val savedSnapshots: List<ForensicsBaselineSnapshot> = emptyList(),
     val selectedBaselineId: Long? = null,
     val activeDelta: DrainSessionDelta? = null,
@@ -82,6 +85,8 @@ data class WattWatchUiState(
     val inspectedEntryFallback: AppForensicsEntry? = null,
     val detailPolicy: AppDetailPolicyBundle = AppDetailPolicyBundle(policy = null),
     val pendingActionPackages: Set<String> = emptySet(),
+    val isStoppedAll: Boolean = false,
+    val isOptimizing: Boolean = false,
     val snackbarMessage: String? = null,
 )
 
@@ -145,8 +150,18 @@ class WattWatchViewModel(application: Application) : AndroidViewModel(applicatio
         batteryLoopJob?.cancel()
         batteryLoopJob = viewModelScope.launch {
             while (isActive) {
-                if (!_uiState.value.isLivePollingPaused) {
-                    val sample = batteryReader.readSample()
+                val cur = _uiState.value
+                if (!cur.isLivePollingPaused && !cur.isStoppedAll) {
+                    val shizukuStatus = cur.shizukuStatus
+                    val isRoot = (shizukuStatus as? ShizukuStatus.Connected)?.isRoot == true
+                    // Only poll root sysfs while Pulse tab is visible to minimize battery draw
+                    val rawSysfs = if (isRoot && cur.selectedTab == AppTab.PULSE) {
+                        withContext(Dispatchers.IO) {
+                            val svc = shizuku.currentServiceOrNull()
+                            runCatching { svc?.readPowerSupplySnapshot() }.getOrNull()
+                        }
+                    } else null
+                    val sample = batteryReader.readSample(rawSysfsSnapshot = rawSysfs, isRoot = isRoot)
                     _uiState.update { state ->
                         val updated = (state.batteryHistory + sample).takeLast(60)
                         state.copy(
@@ -154,8 +169,11 @@ class WattWatchViewModel(application: Application) : AndroidViewModel(applicatio
                             batteryHistory = updated,
                         )
                     }
+                    val isLowBatt = !sample.isCharging && sample.levelPct in 1..20
+                    delay(if (isLowBatt) 6_000L else 2_500L)
+                } else {
+                    delay(2_500L)
                 }
-                delay(2_000L)
             }
         }
     }
@@ -164,12 +182,13 @@ class WattWatchViewModel(application: Application) : AndroidViewModel(applicatio
         fastPulseJob?.cancel()
         fastPulseJob = viewModelScope.launch {
             while (isActive) {
-                delay(3_500L)
                 val state = _uiState.value
-                if (state.isLivePollingPaused || state.isRefreshingFull) continue
-                if (state.shizukuStatus !is ShizukuStatus.Connected) continue
-                // Only run fast live power/cpu polling when Pulse tab is visible
-                if (state.selectedTab != AppTab.PULSE) continue
+                val isLowBatt = state.latestBattery?.let { !it.isCharging && it.levelPct in 1..20 } == true
+                delay(if (isLowBatt) 10_000L else 5_000L)
+                val fresh = _uiState.value
+                if (fresh.isLivePollingPaused || fresh.isStoppedAll || fresh.isRefreshingFull) continue
+                if (fresh.shizukuStatus !is ShizukuStatus.Connected) continue
+                if (fresh.selectedTab != AppTab.PULSE) continue
 
                 val pulse = repo.fetchFastPulse() ?: continue
                 _uiState.update { cur ->
@@ -182,6 +201,91 @@ class WattWatchViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     )
                 }
+            }
+        }
+    }
+
+    fun onAppBackgrounded() {
+        // Zero background polling while the user isn't looking at WattWatch
+        batteryLoopJob?.cancel()
+        fastPulseJob?.cancel()
+    }
+
+    fun onAppForegrounded() {
+        if (_uiState.value.isStoppedAll) return
+        startBatterySamplingLoop()
+        if (_uiState.value.shizukuStatus is ShizukuStatus.Connected) {
+            startFastPulseLoop()
+        } else {
+            shizuku.refreshState()
+        }
+    }
+
+    fun stopAllToSaveBattery() {
+        batteryLoopJob?.cancel()
+        fastPulseJob?.cancel()
+        SleepWatchdogService.stop(app)
+        shizuku.disconnectAll(keepStoppedFlag = true)
+        _uiState.update {
+            it.copy(
+                isStoppedAll = true,
+                isLivePollingPaused = true,
+                snackbarMessage = "All monitoring, watchdog, and root shell stopped to save battery.",
+            )
+        }
+    }
+
+    fun resumeMonitoring() {
+        _uiState.update {
+            it.copy(
+                isStoppedAll = false,
+                isLivePollingPaused = false,
+                snackbarMessage = "Reconnecting via direct root…",
+            )
+        }
+        shizuku.resumeAndConnect()
+        startBatterySamplingLoop()
+    }
+
+    fun optimizeLowBattery() {
+        val state = _uiState.value
+        if (state.isOptimizing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isOptimizing = true) }
+            val candidates = state.forensics?.apps.orEmpty().filter { appEntry ->
+                !appEntry.isSystemApp &&
+                    appEntry.guardrailTier != io.github.fluxism.wattwatch.data.model.GuardrailTier.PROTECTED &&
+                    appEntry.packageName != app.packageName &&
+                    appEntry.offenderScore >= 45
+            }.take(12)
+
+            var stoppedCount = 0
+            for (entry in candidates) {
+                val res = repo.applyQuarantine(
+                    entry = entry,
+                    level = QuarantineLevel.STRICT_QUARANTINE,
+                    reason = "Low-battery auto-optimize",
+                )
+                if (res.isSuccess) stoppedCount++
+            }
+
+            // Now stop WattWatch's own polling, watchdog, and root shell for zero idle drain
+            batteryLoopJob?.cancel()
+            fastPulseJob?.cancel()
+            SleepWatchdogService.stop(app)
+            shizuku.disconnectAll(keepStoppedFlag = true)
+
+            _uiState.update {
+                it.copy(
+                    isOptimizing = false,
+                    isStoppedAll = true,
+                    isLivePollingPaused = true,
+                    snackbarMessage = if (stoppedCount > 0) {
+                        "Optimized $stoppedCount background drainers & stopped all WattWatch polling."
+                    } else {
+                        "No heavy user drainers active · stopped all WattWatch polling to save battery."
+                    },
+                )
             }
         }
     }
@@ -200,10 +304,12 @@ class WattWatchViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun requestShizukuPermission() {
+        _uiState.update { it.copy(isStoppedAll = false, isLivePollingPaused = false) }
         shizuku.requestPermission()
     }
 
     fun refreshShizukuState() {
+        if (_uiState.value.isStoppedAll) return
         shizuku.refreshState()
     }
 

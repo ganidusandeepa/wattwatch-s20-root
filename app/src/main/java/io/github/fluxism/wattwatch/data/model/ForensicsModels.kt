@@ -13,6 +13,12 @@ data class BatteryTelemetrySample(
     val isCharging: Boolean,
     val thermalStatus: Int,         // PowerManager.THERMAL_STATUS_*
     val chargeCounterMah: Double?,
+    val sourceLabel: String = "Android API",
+    val isFromRootSysfs: Boolean = false,
+    val inputVoltageVolts: Double? = null,
+    val inputCurrentMa: Double? = null,
+    val inputPowerWatts: Double? = null,
+    val inputSourceLabel: String? = null,
 )
 
 data class ActiveWakeLock(

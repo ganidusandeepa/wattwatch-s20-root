@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.fluxism.wattwatch.data.parser.KernelBatteryReportParser
 import io.github.fluxism.wattwatch.data.parser.OffenderScorer
 import io.github.fluxism.wattwatch.ui.ForensicsSubTab
 import io.github.fluxism.wattwatch.ui.WattWatchUiState
@@ -83,21 +84,25 @@ fun ForensicsScreen(
                     borderColor = WattColors.CobaltBorder,
                 ) {
                     Text(
-                        text = "Shizuku Required for Battery Forensics",
+                        text = if (state.isStoppedAll) "Monitoring Stopped to Save Battery" else "Direct Root Access Required",
                         style = MaterialTheme.typography.titleSmall.copy(color = WattColors.CobaltDark),
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Android blocks regular apps from reading Battery Historian, wakelock, and alarm wakeup logs. Install and start the free Shizuku helper app (no root or PC needed) from the Live Pulse tab.",
+                        text = if (state.isStoppedAll) {
+                            "All polling and the root shell are stopped for 0% background drain. Tap Resume to capture a fresh forensics report."
+                        } else {
+                            "Grant root access (Magisk / KernelSU / APatch) to inspect Battery Historian, kernel stats, root modules, and per-app drain. Shizuku is optional."
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(color = WattColors.InkPrimary),
                     )
                     Spacer(Modifier.height(10.dp))
                     androidx.compose.material3.Button(
-                        onClick = { viewModel.selectTab(io.github.fluxism.wattwatch.ui.AppTab.PULSE) },
+                        onClick = { viewModel.resumeMonitoring() },
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = WattColors.Cobalt),
                         shape = RoundedCornerShape(10.dp),
                     ) {
-                        Text("Open Shizuku Setup")
+                        Text(if (state.isStoppedAll) "Resume & Inspect" else "Connect Root")
                     }
                 }
             }
@@ -417,6 +422,222 @@ fun ForensicsScreen(
                 Spacer(Modifier.height(12.dp))
 
                 when (state.forensicsSubTab) {
+                    ForensicsSubTab.FULL_REPORT -> {
+                        val kr = forensics.kernelReport
+                        val bh = kr.batteryHealth
+
+                        // Accuracy & sources banner
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(WattColors.CanvasBg)
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (kr.isRootAvailable) "Kernel Root Inspection Active" else "Standard Shizuku Mode (Start Shizuku with Root for /data/adb/modules & kernel counters)",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (kr.isRootAvailable) WattColors.Emerald else WattColors.Amber,
+                                ),
+                            )
+                            Text(
+                                text = "CPU time, freq residency, I/O bytes, wakeup counts, and fuel-gauge telemetry are exact kernel counters. Per-app mAh uses batterystats modeling (SM8250 lacks per-app hardware power rails).",
+                                style = MaterialTheme.typography.labelSmall.copy(color = WattColors.InkSecondary),
+                            )
+                            if (kr.sourcesRead.isNotEmpty()) {
+                                Text(
+                                    text = "Sources: ${kr.sourcesRead.joinToString(" · ")}",
+                                    style = WattType.MicroMono.copy(color = WattColors.InkMuted),
+                                )
+                            }
+                        }
+
+                        // Hardware battery health & charger history (Samsung S20 / MinsOS)
+                        if (bh.asocPct != null || bh.cycleCount != null || bh.fullCapNomMah != null || bh.chargerPowerBuckets.isNotEmpty() || bh.hvChargerStatus != null) {
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = "Hardware Battery Health & Charger History",
+                                style = MaterialTheme.typography.titleSmall.copy(color = WattColors.InkPrimary),
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                MetricWell(
+                                    help = HelpTopic.CHARGE,
+                                    label = "ASOC Health",
+                                    value = bh.asocPct?.let { "$it%" } ?: "—",
+                                    subtext = bh.capacityMaxPct?.let { "Max cap $it%" } ?: "Fuel gauge",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MetricWell(
+                                    help = HelpTopic.CHARGE,
+                                    label = "Cycles",
+                                    value = bh.cycleCount?.toString() ?: "—",
+                                    subtext = bh.hvChargerStatus?.let { "HV: $it" } ?: "sec-battery",
+                                    modifier = Modifier.weight(1f),
+                                )
+                                MetricWell(
+                                    help = HelpTopic.CHARGE,
+                                    label = "Nom Cap",
+                                    value = bh.fullCapNomMah?.let { "$it" } ?: "—",
+                                    subtext = "mAh full",
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (bh.chargerPowerBuckets.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = "Charger Power Buckets (cisd_power_data): " +
+                                        bh.chargerPowerBuckets.take(8).joinToString(" · ") {
+                                            "${"%.1f".format(it.powerMw / 1000.0)}W (${it.count}x)"
+                                        },
+                                    style = WattType.MicroMono.copy(color = WattColors.InkSecondary),
+                                )
+                            }
+                        }
+
+                        // Root Modules & Daemons
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            text = "Root Modules & Daemons",
+                            style = MaterialTheme.typography.titleSmall.copy(color = WattColors.InkPrimary),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        if (kr.rootModules.isEmpty()) {
+                            Text(
+                                text = if (kr.isRootAvailable) {
+                                    "No Magisk / KernelSU / APatch modules or active root daemons found."
+                                } else {
+                                    "Requires Shizuku running with Root (UID 0) to inspect /data/adb/modules and root daemon /proc stats."
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(color = WattColors.InkSecondary),
+                            )
+                        } else {
+                            val maxModCpu = (kr.rootModules.maxOfOrNull { it.totalCpuMs } ?: 1L).coerceAtLeast(1L)
+                            kr.rootModules.forEachIndexed { idx, mod ->
+                                if (idx > 0) HorizontalDivider(color = WattColors.BorderHairline, modifier = Modifier.padding(vertical = 8.dp))
+                                val statusText = when {
+                                    mod.pendingRemove -> "Pending remove"
+                                    !mod.enabled -> "Disabled"
+                                    mod.matchedProcesses.isNotEmpty() -> "${mod.matchedProcesses.size} active proc"
+                                    else -> "Enabled · in-process/idle"
+                                }
+                                val rightText = if (mod.totalCpuMs > 0L) {
+                                    OffenderScorer.formatCompactDuration(mod.totalCpuMs)
+                                } else if (!mod.enabled) {
+                                    "OFF"
+                                } else {
+                                    "0s"
+                                }
+                                val secondary = buildList {
+                                    if (mod.version.isNotEmpty()) add(mod.version)
+                                    add(statusText)
+                                    if (mod.totalRssMb > 0.1) add("${"%.1f".format(mod.totalRssMb)} MB")
+                                    if (mod.totalIoBytes > 0L) add("I/O ${KernelBatteryReportParser.formatBytes(mod.totalIoBytes)}")
+                                }.joinToString(" · ")
+                                HorizontalBarRow(
+                                    label = mod.name,
+                                    valueText = rightText,
+                                    fraction = if (mod.totalCpuMs > 0L) mod.totalCpuMs.toFloat() / maxModCpu.toFloat() else 0f,
+                                    barColor = if (mod.isCoreDaemon) WattColors.Violet else WattColors.Emerald,
+                                    secondaryText = secondary,
+                                )
+                            }
+                            Text(
+                                text = "Note: In-process hooks (Zygisk/LSPosed) share their host app's UID and appear under the app below.",
+                                style = MaterialTheme.typography.labelSmall.copy(color = WattColors.InkMuted),
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+
+                        // Full Per-App Battery Usage (Merged)
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            text = "Per-App Usage (Batterystats + Kernel)",
+                            style = MaterialTheme.typography.titleSmall.copy(color = WattColors.InkPrimary),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        val rankedApps = forensics.apps
+                            .sortedWith(
+                                compareByDescending<io.github.fluxism.wattwatch.data.model.AppForensicsEntry> { it.energyMah }
+                                    .thenByDescending { kr.uidUsageByUid[it.uid]?.totalCpuMs ?: 0L }
+                            )
+                            .take(20)
+                        if (rankedApps.isEmpty()) {
+                            Text("No per-app battery usage data yet.", style = MaterialTheme.typography.bodyMedium)
+                        } else {
+                            val maxMah = (rankedApps.maxOfOrNull { it.energyMah } ?: 1.0).coerceAtLeast(0.1)
+                            rankedApps.forEachIndexed { idx, app ->
+                                if (idx > 0) HorizontalDivider(color = WattColors.BorderHairline, modifier = Modifier.padding(vertical = 8.dp))
+                                val ku = kr.uidUsageByUid[app.uid]
+                                val valueText = if (app.energyMah >= 1.0) "${"%.1f".format(app.energyMah)} mAh"
+                                else if (ku != null && ku.totalCpuMs > 0L) OffenderScorer.formatCompactDuration(ku.totalCpuMs)
+                                else "${"%.1f".format(app.energyMah)} mAh"
+                                val secondary = buildList {
+                                    if (ku != null && ku.totalCpuMs > 0L) add("kCPU ${OffenderScorer.formatCompactDuration(ku.totalCpuMs)}")
+                                    if (ku != null && ku.freqHighMs > 0L) add("${"%.0f".format(ku.highFreqPct)}% hi-freq")
+                                    if (ku != null && ku.totalIoBytes > 0L) add("I/O ${KernelBatteryReportParser.formatBytes(ku.totalIoBytes)}")
+                                    if (app.cumulativeWakeLockMs > 0L) add("WL ${OffenderScorer.formatCompactDuration(app.cumulativeWakeLockMs)}")
+                                    if (app.alarmWakeups > 0) add("${app.alarmWakeups} wakes")
+                                }.joinToString(" · ").ifEmpty { app.packageName }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.openAppInspector(app.packageName) },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    AppIconBadge(
+                                        bitmap = viewModel.resolveIcon(app.packageName),
+                                        appName = app.appName,
+                                        size = 34.dp,
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    HorizontalBarRow(
+                                        label = app.appName,
+                                        valueText = valueText,
+                                        fraction = (app.energyMah / maxMah).toFloat().coerceIn(0f, 1f),
+                                        barColor = if (app.energyMah >= 150.0) WattColors.Crimson else WattColors.Cobalt,
+                                        secondaryText = secondary,
+                                    )
+                                }
+                            }
+                        }
+
+                        // Loaded Kernel Modules (/proc/modules)
+                        if (kr.kernelModules.isNotEmpty()) {
+                            Spacer(Modifier.height(16.dp))
+                            Text(
+                                text = "Loaded Kernel Modules (${kr.kernelModules.size})",
+                                style = MaterialTheme.typography.titleSmall.copy(color = WattColors.InkPrimary),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            kr.kernelModules.take(12).forEach { kmod ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = kmod.name,
+                                        style = WattType.MicroMono.copy(color = WattColors.InkPrimary),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = "${KernelBatteryReportParser.formatBytes(kmod.sizeBytes)} · ${kmod.refCount} refs",
+                                        style = WattType.MicroMono.copy(color = WattColors.InkMuted),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     ForensicsSubTab.APP_WAKELOCKS -> {
                         val list = bs.cumulativeWakeLocks.take(15)
                         if (list.isEmpty()) {

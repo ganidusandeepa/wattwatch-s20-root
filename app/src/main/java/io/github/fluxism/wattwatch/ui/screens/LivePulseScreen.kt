@@ -101,14 +101,131 @@ fun LivePulseScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 1. Shizuku onboarding / connection card when not yet connected
-        if (state.shizukuStatus !is ShizukuStatus.Connected) {
-            item(key = "shizuku_banner") {
-                ShizukuOnboardingCard(
-                    status = state.shizukuStatus,
-                    onRequestPermission = viewModel::requestShizukuPermission,
-                    onRefresh = viewModel::refreshShizukuState,
-                )
+        // 1. Direct-Root / Stopped / Battery-Saver Control Card
+        item(key = "battery_saver_controls") {
+            if (state.isStoppedAll) {
+                TelemetryCard(
+                    containerColor = WattColors.EmeraldSoft,
+                    borderColor = WattColors.Emerald,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Battery Saver Active · All Stopped",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    color = WattColors.Emerald,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Polling, sleep watchdog, and root shell are closed for 0% background drain.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = WattColors.InkSecondary),
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Button(
+                            onClick = viewModel::resumeMonitoring,
+                            colors = ButtonDefaults.buttonColors(containerColor = WattColors.Emerald),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("Resume")
+                        }
+                    }
+                }
+            } else if (state.shizukuStatus !is ShizukuStatus.Connected) {
+                TelemetryCard(
+                    containerColor = WattColors.CobaltSoft,
+                    borderColor = WattColors.CobaltBorder,
+                ) {
+                    Text(
+                        text = "Direct Root Mode (No Shizuku Needed)",
+                        style = MaterialTheme.typography.titleSmall.copy(color = WattColors.CobaltDark),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (state.shizukuStatus is ShizukuStatus.Binding) {
+                            "Requesting root access (Magisk / KernelSU / APatch)…"
+                        } else {
+                            "Grant root permission to WattWatch for direct sysfs wattage, kernel module inspection, and low-battery optimization. (Shizuku is still supported as an optional fallback.)"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(color = WattColors.InkPrimary),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = viewModel::resumeMonitoring,
+                            colors = ButtonDefaults.buttonColors(containerColor = WattColors.Cobalt),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("Connect Root")
+                        }
+                        OutlinedButton(
+                            onClick = viewModel::stopAllToSaveBattery,
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text("Stop All")
+                        }
+                    }
+                }
+            } else {
+                TelemetryCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Low-Battery Controls",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    color = WattColors.InkPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            )
+                            Text(
+                                text = if (state.latestBattery?.let { !it.isCharging && it.levelPct in 1..20 } == true) {
+                                    "Low battery mode active (slower polling). Tap to stop everything."
+                                } else {
+                                    "Adaptive polling pauses automatically when app is closed."
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(color = WattColors.InkMuted),
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = viewModel::stopAllToSaveBattery,
+                                border = BorderStroke(1.dp, WattColors.Crimson),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Text("Stop All", style = MaterialTheme.typography.labelMedium.copy(color = WattColors.Crimson))
+                            }
+                            Button(
+                                onClick = viewModel::optimizeLowBattery,
+                                enabled = !state.isOptimizing,
+                                colors = ButtonDefaults.buttonColors(containerColor = WattColors.Cobalt),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                if (state.isOptimizing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White,
+                                    )
+                                } else {
+                                    Text("Optimize", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -162,6 +279,15 @@ fun LivePulseScreen(
                                 modifier = Modifier.padding(bottom = 4.dp),
                             )
                         }
+                        if (latest != null) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = latest.sourceLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (latest.isFromRootSysfs) WattColors.Emerald else WattColors.InkMuted,
+                                ),
+                            )
+                        }
                     }
 
                     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -184,6 +310,38 @@ fun LivePulseScreen(
                                 text = dozeLabel,
                                 fgColor = if (powerState.isDeepDoze) WattColors.Emerald else WattColors.InkSecondary,
                                 bgColor = if (powerState.isDeepDoze) WattColors.EmeraldSoft else WattColors.SurfaceMuted,
+                            )
+                        }
+                    }
+                }
+
+                if (latest?.isCharging == true && latest.inputPowerWatts != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        color = WattColors.EmeraldSoft,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${latest.inputSourceLabel ?: "Charger"} Input",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = WattColors.Emerald,
+                                ),
+                            )
+                            val parts = buildList {
+                                latest.inputVoltageVolts?.let { add("${"%.2f".format(it)} V") }
+                                latest.inputCurrentMa?.let { add("${"%.2f".format(it / 1000.0)} A") }
+                                add("${"%.2f".format(latest.inputPowerWatts)} W")
+                            }
+                            Text(
+                                text = parts.joinToString(" · "),
+                                style = WattType.MetricMono.copy(color = WattColors.Emerald),
                             )
                         }
                     }
@@ -216,7 +374,10 @@ fun LivePulseScreen(
                     MetricWell(
                         help = HelpTopic.POWER,
                         label = "Voltage",
-                        value = if (latest != null) "${"%.2f".format(latest.voltageVolts)} V" else "—",
+                        value = if (latest != null) {
+                            val fmt = if (latest.isFromRootSysfs) "%.3f" else "%.2f"
+                            "${fmt.format(latest.voltageVolts)} V"
+                        } else "—",
                         subtext = latest?.chargeCounterMah?.let { "${"%.0f".format(it)} mAh left" } ?: "Live rail",
                         modifier = Modifier.weight(1f),
                     )

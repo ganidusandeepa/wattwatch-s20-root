@@ -10,15 +10,20 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import io.github.fluxism.wattwatch.BuildConfig
 import io.github.fluxism.wattwatch.data.parser.SystemGuardrails
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuProvider
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface ShizukuStatus {
     data object NotInstalled : ShizukuStatus
@@ -28,9 +33,15 @@ sealed interface ShizukuStatus {
     data class Connected(
         val privilegeUid: Int,
         val service: IForensicsService,
+        val isDirectRoot: Boolean = false,
     ) : ShizukuStatus {
         val isRoot: Boolean get() = privilegeUid == 0
-        val privilegeLabel: String get() = if (isRoot) "UID 0 · Root" else "UID $privilegeUid · ADB Shell"
+        val privilegeLabel: String
+            get() = when {
+                isDirectRoot -> "UID 0 · Direct Root"
+                isRoot -> "UID 0 · Root"
+                else -> "UID $privilegeUid · ADB Shell"
+            }
     }
     data class Error(val message: String) : ShizukuStatus
 }
@@ -39,6 +50,15 @@ class ShizukuConnectionManager(private val appContext: Context) {
 
     private val _status = MutableStateFlow<ShizukuStatus>(ShizukuStatus.NotRunning)
     val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val probingRoot = AtomicBoolean(false)
+
+    @Volatile
+    private var directRootService: DirectRootForensicsService? = null
+
+    @Volatile
+    private var userStopped = false
 
     @Volatile
     private var forensicsService: IForensicsService? = null
@@ -57,6 +77,7 @@ class ShizukuConnectionManager(private val appContext: Context) {
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            if (directRootService != null || userStopped) return
             if (binder == null || !binder.pingBinder()) {
                 _status.value = ShizukuStatus.Error("Privileged service binder became unresponsive.")
                 return
@@ -65,7 +86,7 @@ class ShizukuConnectionManager(private val appContext: Context) {
             forensicsService = svc
             bound = true
             val uid = runCatching { svc.privilegeUid }.getOrDefault(2000)
-            _status.value = ShizukuStatus.Connected(privilegeUid = uid, service = svc)
+            _status.value = ShizukuStatus.Connected(privilegeUid = uid, service = svc, isDirectRoot = false)
             Log.i(TAG, "ForensicsUserService connected with UID=$uid")
         }
 
@@ -73,18 +94,20 @@ class ShizukuConnectionManager(private val appContext: Context) {
             forensicsService = null
             bound = false
             Log.w(TAG, "ForensicsUserService disconnected")
-            refreshState()
+            if (!userStopped) refreshState()
         }
     }
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
-        refreshState()
+        if (!userStopped && directRootService == null) refreshState()
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         forensicsService = null
         bound = false
-        _status.value = ShizukuStatus.NotRunning
+        if (directRootService == null) {
+            _status.value = ShizukuStatus.NotRunning
+        }
     }
 
     private val permissionResultListener =
@@ -92,16 +115,16 @@ class ShizukuConnectionManager(private val appContext: Context) {
             if (requestCode == REQUEST_CODE_SHIZUKU) {
                 if (grantResult == PackageManager.PERMISSION_GRANTED) {
                     bindUserService()
-                } else {
+                } else if (directRootService == null) {
                     _status.value = ShizukuStatus.PermissionRequired
                 }
             }
         }
 
     fun start() {
-        Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
-        Shizuku.addBinderDeadListener(binderDeadListener)
-        Shizuku.addRequestPermissionResultListener(permissionResultListener)
+        runCatching { Shizuku.addBinderReceivedListenerSticky(binderReceivedListener) }
+        runCatching { Shizuku.addBinderDeadListener(binderDeadListener) }
+        runCatching { Shizuku.addRequestPermissionResultListener(permissionResultListener) }
         refreshState()
     }
 
@@ -109,14 +132,71 @@ class ShizukuConnectionManager(private val appContext: Context) {
         runCatching { Shizuku.removeBinderReceivedListener(binderReceivedListener) }
         runCatching { Shizuku.removeBinderDeadListener(binderDeadListener) }
         runCatching { Shizuku.removeRequestPermissionResultListener(permissionResultListener) }
+        disconnectAll(keepStoppedFlag = false)
+        scope.cancel()
+    }
+
+    /**
+     * Closes the direct root shell and/or unbinds Shizuku so zero background
+     * processes stay running while WattWatch is stopped to save battery.
+     */
+    fun disconnectAll(keepStoppedFlag: Boolean = true) {
+        userStopped = keepStoppedFlag
+        directRootService?.let { root ->
+            runCatching { root.destroy() }
+        }
+        directRootService = null
         if (bound) {
             runCatching { Shizuku.unbindUserService(userServiceArgs, serviceConnection, true) }
             bound = false
             forensicsService = null
         }
+        _status.value = ShizukuStatus.NotRunning
+    }
+
+    fun resumeAndConnect() {
+        userStopped = false
+        refreshState()
     }
 
     fun refreshState() {
+        if (userStopped) return
+
+        // 1. Prefer direct root (`su`) — no Shizuku needed!
+        directRootService?.let { root ->
+            _status.value = ShizukuStatus.Connected(
+                privilegeUid = 0,
+                service = root,
+                isDirectRoot = true,
+            )
+            return
+        }
+
+        if (probingRoot.compareAndSet(false, true)) {
+            _status.value = ShizukuStatus.Binding
+            scope.launch {
+                val rootCandidate = DirectRootForensicsService()
+                val isRootOk = runCatching { rootCandidate.probeRoot() }.getOrDefault(false)
+                probingRoot.set(false)
+                if (isRootOk && !userStopped) {
+                    directRootService = rootCandidate
+                    _status.value = ShizukuStatus.Connected(
+                        privilegeUid = 0,
+                        service = rootCandidate,
+                        isDirectRoot = true,
+                    )
+                    Log.i(TAG, "Direct root (su) connected — Shizuku bypassed")
+                } else {
+                    runCatching { rootCandidate.destroy() }
+                    if (!userStopped) {
+                        fallbackToShizuku()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun fallbackToShizuku() {
         val resolvedPkg = getShizukuPackageName(appContext)
         if (resolvedPkg != null) {
             SystemGuardrails.registerProtectedPackage(resolvedPkg)
@@ -146,15 +226,21 @@ class ShizukuConnectionManager(private val appContext: Context) {
         val current = forensicsService
         if (current != null && current.asBinder().pingBinder()) {
             val uid = runCatching { current.privilegeUid }.getOrDefault(2000)
-            _status.value = ShizukuStatus.Connected(uid, current)
+            _status.value = ShizukuStatus.Connected(uid, current, isDirectRoot = false)
         } else {
             bindUserService()
         }
     }
 
     fun requestPermission() {
-        if (!Shizuku.pingBinder()) {
-            _status.value = ShizukuStatus.NotRunning
+        userStopped = false
+        // Try direct root first; only ask Shizuku if root is unavailable
+        if (directRootService != null) {
+            refreshState()
+            return
+        }
+        if (!runCatching { Shizuku.pingBinder() }.getOrDefault(false)) {
+            refreshState()
             return
         }
         if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
@@ -175,6 +261,7 @@ class ShizukuConnectionManager(private val appContext: Context) {
     }
 
     fun currentServiceOrNull(): IForensicsService? {
+        directRootService?.let { return it }
         val svc = forensicsService ?: return null
         return if (svc.asBinder().pingBinder()) svc else null
     }

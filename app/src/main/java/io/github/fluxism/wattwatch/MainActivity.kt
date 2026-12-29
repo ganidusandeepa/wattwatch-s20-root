@@ -132,6 +132,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.onAppForegrounded()
+    }
+
+    override fun onStop() {
+        viewModel.onAppBackgrounded()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.refreshShizukuState()
@@ -199,10 +209,11 @@ private fun WattWatchRoot(viewModel: WattWatchViewModel) {
                         ),
                         title = {
                             val connection = state.shizukuStatus
-                            val (label, foreground, background) = when (connection) {
-                                is ShizukuStatus.Connected -> Triple(connection.privilegeLabel, WattColors.Emerald, WattColors.EmeraldSoft)
-                                ShizukuStatus.Binding -> Triple("Connecting…", WattColors.Cobalt, WattColors.CobaltSoft)
-                                else -> Triple("Shizuku Off", WattColors.Amber, WattColors.AmberSoft)
+                            val (label, foreground, background) = when {
+                                state.isStoppedAll -> Triple("Stopped · 0% Drain", WattColors.InkSecondary, WattColors.SurfaceMuted)
+                                connection is ShizukuStatus.Connected -> Triple(connection.privilegeLabel, WattColors.Emerald, WattColors.EmeraldSoft)
+                                connection is ShizukuStatus.Binding -> Triple("Connecting Root…", WattColors.Cobalt, WattColors.CobaltSoft)
+                                else -> Triple("Root Needed", WattColors.Amber, WattColors.AmberSoft)
                             }
                             HelpLink(HelpTopic.GUIDE) {
                                 if (compactToolbar) {
@@ -221,15 +232,23 @@ private fun WattWatchRoot(viewModel: WattWatchViewModel) {
                                 currentMode = state.themeMode,
                                 onSelectMode = viewModel::setThemeMode,
                             )
-                            IconButton(onClick = viewModel::toggleLivePause) {
+                            IconButton(
+                                onClick = {
+                                    if (state.isStoppedAll) viewModel.resumeMonitoring()
+                                    else viewModel.stopAllToSaveBattery()
+                                },
+                            ) {
                                 Icon(
-                                    imageVector = if (state.isLivePollingPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                    contentDescription = if (state.isLivePollingPaused) "Resume live sampling" else "Pause live sampling",
-                                    tint = if (state.isLivePollingPaused) WattColors.Amber else WattColors.InkSecondary,
+                                    imageVector = if (state.isStoppedAll) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                    contentDescription = if (state.isStoppedAll) "Resume monitoring" else "Stop all to save battery",
+                                    tint = if (state.isStoppedAll) WattColors.Emerald else WattColors.Crimson,
                                 )
                             }
                             IconButton(
-                                onClick = viewModel::refreshFullForensics,
+                                onClick = {
+                                    if (state.isStoppedAll) viewModel.resumeMonitoring()
+                                    else viewModel.refreshFullForensics()
+                                },
                                 enabled = !state.isRefreshingFull,
                             ) {
                                 if (state.isRefreshingFull) {

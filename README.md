@@ -1,6 +1,15 @@
-# WattWatch
+# WattWatch (S20 / SC-51A Direct Root Edition)
 
-**Process Explorer & Battery Drain Forensics for Android — Requires the Free Shizuku App.**
+> **Fork based on [fluxism/wattwatch](https://github.com/fluxism/wattwatch)** — customized for **Samsung Galaxy S20 5G (SC-51A / SM8250)** running **MinsOS Beta 12 (4.19 kernel)** with:
+> - **Direct Root Mode (`su`)** via Magisk / KernelSU / APatch — **no Shizuku required** (Shizuku remains an optional fallback).
+> - **Direct `/sys/class/power_supply/` Telemetry** verified against [`minsos1/android_kernel_samsung_sm8250`](https://gitlab.com/minsos1/android_kernel_samsung_sm8250/-/tree/s20/drivers/battery_v2): prefers `battery/batt_voltage_now` (µV) and `battery/batt_current_ua_now` (µA) from `max77705-fuelgauge`, plus online charger input (`V · A · W`) when charging.
+> - **Full Battery & Kernel Report (`Forensics → Full Report` + Markdown Export):** Hardware battery health (`fg_asoc`, cycles, `fg_fullcapnom`, `batt_capacity_max`, `hv_charger_status`, `cisd_power_data` charger power buckets), `/data/adb/modules` + core root daemon usage (`magiskd`, `ksud`, `apd`, `zygiskd`, `lspd`), merged per-app usage (`batterystats` + `/proc/uid_cputime/show_uid_stat` + `/proc/uid_time_in_state` + `/proc/uid_io/stats`), and loaded kernel modules (`/proc/modules`).
+> - **Stop All & Low-Battery Optimize:** Prominent **Stop All** (top bar & Pulse card) closes live polling, `SleepWatchdogService`, and the `su` shell for 0% background drain; **Optimize** safely strict-quarantines & force-stops heavy non-protected background user drainers and stops WattWatch; polling pauses automatically on `onStop()` and slows down below 20% battery.
+> - **Prebuilt APK:** [`apk/WattWatch-S20-Root-debug.apk`](apk/WattWatch-S20-Root-debug.apk) (also attached under GitHub Releases).
+
+---
+
+**Process Explorer & Battery Drain Forensics for Android**
 
 > [!IMPORTANT]
 > **WattWatch requires [Shizuku](https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api) (free app) to function.**
