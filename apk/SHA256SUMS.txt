@@ -1,1 +1,1 @@
-d41e0ef92f5ccd17ab3c34a62b32b7ea53b3eff185b25d85c903ce4e813cfd27  WattWatch-S20-Root-debug.apk
+f9897d7d780ee7404f935baf52ebec1fb6f2ff27eb99ab575fe7ba79b92b3d17  WattWatch-S20-Root-debug.apk

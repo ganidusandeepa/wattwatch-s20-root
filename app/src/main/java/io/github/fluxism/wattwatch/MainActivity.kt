@@ -141,11 +141,6 @@ class MainActivity : ComponentActivity() {
         viewModel.onAppBackgrounded()
         super.onStop()
     }
-
-    override fun onResume() {
-        super.onResume()
-        viewModel.refreshShizukuState()
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
