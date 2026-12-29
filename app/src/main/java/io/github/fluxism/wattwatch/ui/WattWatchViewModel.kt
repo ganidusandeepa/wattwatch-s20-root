@@ -400,7 +400,7 @@ class WattWatchViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             } else {
-                _uiState.update { it.copy(snackbarMessage = "Connect Shizuku to save a baseline snapshot.") }
+                _uiState.update { it.copy(snackbarMessage = "Connect root access to save a baseline snapshot.") }
             }
         }
     }

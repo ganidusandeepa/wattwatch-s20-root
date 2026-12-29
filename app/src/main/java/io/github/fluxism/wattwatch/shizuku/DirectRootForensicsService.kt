@@ -34,11 +34,25 @@ class DirectRootForensicsService : IForensicsService.Stub() {
     @Volatile
     private var closed = false
 
+    @Volatile
+    var lastError: String? = null
+        private set
+
     fun probeRoot(): Boolean {
         return runCatching {
-            val out = exec("__WW_ID__=$(id -u); echo \$__WW_ID__", timeoutMs = 8_000L)
-            out.trim().lines().lastOrNull()?.trim() == "0"
-        }.getOrDefault(false)
+            val (code, out) = execWithExit("id -u", timeoutMs = 15_000L)
+            val ok = out.trim().lines().any { it.trim() == "0" }
+            if (!ok) {
+                lastError = if (out.isNotBlank()) "su returned exit $code: ${out.trim().take(120)}"
+                else "su denied or not responding (exit $code)"
+            } else {
+                lastError = null
+            }
+            ok
+        }.getOrElse { err ->
+            lastError = err.message ?: "Failed to launch su"
+            false
+        }
     }
 
     fun closeShell() {
@@ -403,12 +417,25 @@ class DirectRootForensicsService : IForensicsService.Stub() {
         val current = shellProcess
         if (current != null && current.isAlive && shellStdin != null && shellStdout != null) return
 
-        val proc = ProcessBuilder("su")
+        val suPath = findSuBinary()
+        val proc = ProcessBuilder(suPath)
             .redirectErrorStream(true)
             .start()
         shellProcess = proc
         shellStdin = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
         shellStdout = BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8))
+    }
+
+    private fun findSuBinary(): String {
+        val candidates = arrayOf(
+            "/system/bin/su",
+            "/system/xbin/su",
+            "/debug_ramdisk/su",
+            "/sbin/su",
+            "/product/bin/su",
+            "/vendor/bin/su",
+        )
+        return candidates.firstOrNull { File(it).canExecute() } ?: "su"
     }
 
     private fun execExit(command: String): Int = execWithExit(command).first

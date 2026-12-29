@@ -241,21 +241,25 @@ fun QuarantineScreen(
                         borderColor = WattColors.CobaltBorder,
                     ) {
                         Text(
-                            text = "Shizuku Required for Quarantine Controls",
+                            text = if (state.isStoppedAll) "Monitoring Stopped to Save Battery" else "Direct Root Access Required",
                             style = MaterialTheme.typography.titleSmall.copy(color = WattColors.CobaltDark),
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Android blocks regular apps from analyzing drain offenders or throttling background apps. Install and start the free Shizuku helper app (no root or PC needed) from the Live Pulse tab.",
+                            text = if (state.isStoppedAll) {
+                                "All polling and the root shell are stopped for 0% background drain. Tap Resume to analyze drain offenders."
+                            } else {
+                                "Grant root access to WattWatch in Magisk / KernelSU / APatch to analyze drain offenders and throttle background apps."
+                            },
                             style = MaterialTheme.typography.bodySmall.copy(color = WattColors.InkPrimary),
                         )
                         Spacer(Modifier.height(10.dp))
                         androidx.compose.material3.Button(
-                            onClick = { viewModel.selectTab(io.github.fluxism.wattwatch.ui.AppTab.PULSE) },
+                            onClick = { viewModel.resumeMonitoring() },
                             colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = WattColors.Cobalt),
                             shape = RoundedCornerShape(10.dp),
                         ) {
-                            Text("Open Shizuku Setup")
+                            Text(if (state.isStoppedAll) "Resume & Analyze" else "Connect Root")
                         }
                     }
                 } else {
@@ -305,7 +309,7 @@ fun QuarantineScreen(
                         HelpHeading(HelpTopic.SAFETY, title = "Protected Apps", style = MaterialTheme.typography.titleSmall)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "Core services like Phone, Settings, and Shizuku are locked against changes so your device stays usable, though other apps may still matter to you.",
+                            "Core services like Phone, Settings, and SystemUI are locked against changes so your device stays usable, though other apps may still matter to you.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

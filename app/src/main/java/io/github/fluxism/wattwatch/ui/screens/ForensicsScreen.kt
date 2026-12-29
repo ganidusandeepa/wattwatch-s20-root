@@ -92,7 +92,7 @@ fun ForensicsScreen(
                         text = if (state.isStoppedAll) {
                             "All polling and the root shell are stopped for 0% background drain. Tap Resume to capture a fresh forensics report."
                         } else {
-                            "Grant root access (Magisk / KernelSU / APatch) to inspect Battery Historian, kernel stats, root modules, and per-app drain. Shizuku is optional."
+                            "Grant root access (Magisk / KernelSU / APatch) to inspect Battery Historian, kernel stats, root modules, and per-app drain."
                         },
                         style = MaterialTheme.typography.bodySmall.copy(color = WattColors.InkPrimary),
                     )
@@ -436,7 +436,7 @@ fun ForensicsScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                text = if (kr.isRootAvailable) "Kernel Root Inspection Active" else "Standard Shizuku Mode (Start Shizuku with Root for /data/adb/modules & kernel counters)",
+                                text = if (kr.isRootAvailable) "Kernel Root Inspection Active" else "Root Access Required for Kernel Counters",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (kr.isRootAvailable) WattColors.Emerald else WattColors.Amber,
@@ -512,7 +512,7 @@ fun ForensicsScreen(
                                 text = if (kr.isRootAvailable) {
                                     "No Magisk / KernelSU / APatch modules or active root daemons found."
                                 } else {
-                                    "Requires Shizuku running with Root (UID 0) to inspect /data/adb/modules and root daemon /proc stats."
+                                    "Grant direct root access (UID 0) in Magisk / KernelSU / APatch to inspect /data/adb/modules and root daemon /proc stats."
                                 },
                                 style = MaterialTheme.typography.bodySmall.copy(color = WattColors.InkSecondary),
                             )

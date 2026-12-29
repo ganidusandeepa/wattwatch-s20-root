@@ -7,7 +7,7 @@ enum class HelpTopic(val title: String, vararg val sections: Pair<String, String
         "Tracking down an app" to "In Processes, tap any app to inspect its wake locks, CPU usage, memory, and logs. To diagnose overnight battery drain, save a baseline checkpoint in Forensics before locking your phone, then refresh when you pick it back up.",
         "Checking before you restrict" to "Tap any info icon, section heading, or metric tile to open an explanation without changing anything. Quarantine presets, standby buckets, and policy switches take effect immediately; any app restricted through a preset appears in the Quarantine tab.",
         "Top bar controls" to "Use the theme menu to switch between light, dark, and system appearance. Pause halts live sampling—including the power graph—while leaving the background sleep tracker active, and Refresh fetches an updated system snapshot.",
-        "Shizuku access" to "Shizuku grants WattWatch the privileged system access (via ADB Shell or Root) needed to read Android’s internal diagnostics and adjust app policies. If Shizuku is disconnected, open the Pulse tab for setup instructions; basic battery readings remain available either way.",
+        "Direct root access" to "WattWatch runs directly via root (Magisk / KernelSU / APatch) to read /sys/class/power_supply, kernel counters, root modules, and app policies—no Shizuku needed. Grant root to WattWatch in your root manager; basic battery readings remain available even while stopped.",
     ),
     POWER(
         "Live Power",
@@ -119,7 +119,7 @@ enum class HelpTopic(val title: String, vararg val sections: Pair<String, String
     ),
     TRACKER(
         "Automatic Sleep Tracker",
-        "On" to "Runs a lightweight watchdog service (via Shizuku) that captures a checkpoint when the screen turns off and another when it turns back on. Because it reacts passively to Android’s screen-state broadcasts rather than polling on a timer, it adds virtually no overnight overhead.",
+        "On" to "Runs a lightweight watchdog service (via direct root) that captures a checkpoint when the screen turns off and another when it turns back on. Because it reacts passively to Android’s screen-state broadcasts rather than polling on a timer, it adds virtually no overnight overhead.",
         "Drain alerts" to "If the screen stays off for at least 15 minutes and either deep sleep drops below 55% or battery drain reaches 120 mAh, the watchdog posts an alert naming the top culprit. Make sure notifications are allowed for WattWatch in Android settings so alerts can appear.",
         "Off" to "Stops automatic screen-off and screen-on checkpoints without erasing your saved readings. You can still mark baselines manually at any time.",
     ),
@@ -131,7 +131,7 @@ enum class HelpTopic(val title: String, vararg val sections: Pair<String, String
     ATTRIBUTION(
         "Detailed Attribution",
         "App Wakelocks" to "Ranks cumulative time that apps kept the processor from sleeping, paired with the task tag for each lock. Because multiple locks can overlap, individual durations can sum to more than elapsed time.",
-        "Kernel" to "Lists low-level hardware drivers and system wakeup sources that woke the device or prevented sleep. The detail available here depends on your device and increases when Shizuku runs with root access.",
+        "Kernel" to "Lists low-level hardware drivers and system wakeup sources that woke the device or prevented sleep. Full detail is read directly from /sys/class/wakeup under root access.",
         "Alarms" to "Shows how many scheduled wakeups pulled the phone out of sleep, alongside pending future requests. These come from Android’s AlarmManager for routine background tasks like syncing—not just clock alarms you set yourself.",
         "Jobs" to "Lists background tasks scheduled through Android’s JobScheduler, such as backups, indexing, or deferred downloads. A scheduled job may still be waiting for Wi-Fi or charging; tap any app row to inspect its overall activity.",
     ),
@@ -149,7 +149,7 @@ enum class HelpTopic(val title: String, vararg val sections: Pair<String, String
     ),
     SAFETY(
         "App Safety Labels",
-        "Protected" to "WattWatch locks essential system components—such as Phone, Settings, SystemUI, and Shizuku—against changes so you can’t accidentally disrupt core device functions.",
+        "Protected" to "WattWatch locks essential system components—such as Phone, Settings, and SystemUI—against changes so you can’t accidentally disrupt core device functions.",
         "Caution" to "Marks system apps and services that Android or other apps may depend on. Restricting them can interfere with your home screen, keyboard, messaging, or account sign-in.",
         "Standard" to "Indicates that WattWatch applies no special guardrail to this app. Because it may still be important to your daily use, review what it does before adding restrictions.",
     ),

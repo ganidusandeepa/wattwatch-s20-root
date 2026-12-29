@@ -574,7 +574,7 @@ private fun ProcessLogcat(processes: List<ProcessSnapshot>, viewModel: WattWatch
         key(process.uid, process.pid, process.processName, refresh) {
             val logs by produceState<String?>(initialValue = null) {
                 value = viewModel.readProcessLogs(process)?.ifBlank { "No recent log entries." }
-                    ?: "Logs are unavailable—check that Shizuku is connected and refresh the process list."
+                    ?: "Logs are unavailable—check that root access is active and refresh the process list."
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 HelpHeading(HelpTopic.LOGCAT, Modifier.weight(1f), "Logcat · PID ${process.pid}")

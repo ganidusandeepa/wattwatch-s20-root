@@ -147,12 +147,13 @@ fun LivePulseScreen(
                         style = MaterialTheme.typography.titleSmall.copy(color = WattColors.CobaltDark),
                     )
                     Spacer(Modifier.height(4.dp))
+                    val statusDetail = when (val st = state.shizukuStatus) {
+                        is ShizukuStatus.Binding -> "Requesting root access (Magisk / KernelSU / APatch)…"
+                        is ShizukuStatus.Error -> st.message
+                        else -> "Grant root permission to WattWatch in Magisk / KernelSU / APatch for direct sysfs wattage, kernel reports, and low-battery optimization."
+                    }
                     Text(
-                        text = if (state.shizukuStatus is ShizukuStatus.Binding) {
-                            "Requesting root access (Magisk / KernelSU / APatch)…"
-                        } else {
-                            "Grant root permission to WattWatch for direct sysfs wattage, kernel module inspection, and low-battery optimization. (Shizuku is still supported as an optional fallback.)"
-                        },
+                        text = statusDetail,
                         style = MaterialTheme.typography.bodySmall.copy(color = WattColors.InkPrimary),
                     )
                     Spacer(Modifier.height(10.dp))
@@ -243,54 +244,26 @@ fun LivePulseScreen(
         // 3. Hero Live Telemetry Card (Power draw, Sparkline, Temp, Thermal, Doze)
         item(key = "hero_power") {
             TelemetryCard {
+                // Header row: label on left, status pills on right
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column {
-                        HelpLink(HelpTopic.POWER) {
-                            Text(
-                                text = if (latest?.isCharging == true) "CHARGING POWER" else "LIVE POWER DRAW",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = WattColors.InkMuted,
-                                ),
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        val powerVal = latest?.powerWatts ?: 0.0
-                        val powerColor = when {
-                            latest == null -> WattColors.InkPrimary
-                            latest.isCharging -> WattColors.Emerald
-                            abs(powerVal) >= 4.5 -> WattColors.Crimson
-                            abs(powerVal) >= 2.2 -> WattColors.Amber
-                            else -> WattColors.InkPrimary
-                        }
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
-                                text = if (latest != null) "${"%.2f".format(abs(powerVal))} W" else "— W",
-                                style = WattType.HeroMono.copy(color = powerColor),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = if (latest != null) "${"%.0f".format(abs(latest.currentMa))} mA" else "",
-                                style = WattType.MetricMono.copy(color = WattColors.InkSecondary),
-                                modifier = Modifier.padding(bottom = 4.dp),
-                            )
-                        }
-                        if (latest != null) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = latest.sourceLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = if (latest.isFromRootSysfs) WattColors.Emerald else WattColors.InkMuted,
-                                ),
-                            )
-                        }
+                    HelpLink(HelpTopic.POWER) {
+                        Text(
+                            text = if (latest?.isCharging == true) "CHARGING POWER" else "LIVE POWER DRAW",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = WattColors.InkMuted,
+                                letterSpacing = androidx.compose.ui.unit.TextUnit(0.8f, androidx.compose.ui.unit.TextUnitType.Sp),
+                            ),
+                        )
                     }
-
-                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         if (latest != null) {
                             StatusPill(
                                 text = if (latest.isCharging) "Charging · ${latest.levelPct}%" else "Battery · ${latest.levelPct}%",
@@ -315,17 +288,57 @@ fun LivePulseScreen(
                     }
                 }
 
+                Spacer(Modifier.height(14.dp))
+
+                // Spacious hero wattage + current readout
+                val powerVal = latest?.powerWatts ?: 0.0
+                val powerColor = when {
+                    latest == null -> WattColors.InkPrimary
+                    latest.isCharging -> WattColors.Emerald
+                    abs(powerVal) >= 4.5 -> WattColors.Crimson
+                    abs(powerVal) >= 2.2 -> WattColors.Amber
+                    else -> WattColors.InkPrimary
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text(
+                        text = if (latest != null) "${"%.2f".format(abs(powerVal))} W" else "— W",
+                        style = WattType.HeroMono.copy(color = powerColor),
+                    )
+                    if (latest != null) {
+                        Text(
+                            text = "${"%.0f".format(abs(latest.currentMa))} mA",
+                            style = WattType.MetricMono.copy(color = WattColors.InkSecondary),
+                            modifier = Modifier.padding(bottom = 5.dp),
+                        )
+                    }
+                }
+
+                if (latest != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = latest.sourceLabel,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = if (latest.isFromRootSysfs) WattColors.Emerald else WattColors.InkMuted,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    )
+                }
+
+                // Spacious 3-column Charger Input card when charging
                 if (latest?.isCharging == true && latest.inputPowerWatts != null) {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(16.dp))
                     Surface(
                         color = WattColors.EmeraldSoft,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
                                 text = "${latest.inputSourceLabel ?: "Charger"} Input",
@@ -334,27 +347,53 @@ fun LivePulseScreen(
                                     color = WattColors.Emerald,
                                 ),
                             )
-                            val parts = buildList {
-                                latest.inputVoltageVolts?.let { add("${"%.2f".format(it)} V") }
-                                latest.inputCurrentMa?.let { add("${"%.2f".format(it / 1000.0)} A") }
-                                add("${"%.2f".format(latest.inputPowerWatts)} W")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Voltage",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = WattColors.InkSecondary),
+                                    )
+                                    Text(
+                                        text = latest.inputVoltageVolts?.let { "${"%.2f".format(it)} V" } ?: "—",
+                                        style = WattType.MetricMono.copy(color = WattColors.Emerald),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Current",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = WattColors.InkSecondary),
+                                    )
+                                    Text(
+                                        text = latest.inputCurrentMa?.let { "${"%.2f".format(it / 1000.0)} A" } ?: "—",
+                                        style = WattType.MetricMono.copy(color = WattColors.Emerald),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Power",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = WattColors.InkSecondary),
+                                    )
+                                    Text(
+                                        text = "${"%.2f".format(latest.inputPowerWatts)} W",
+                                        style = WattType.MetricMono.copy(color = WattColors.Emerald),
+                                    )
+                                }
                             }
-                            Text(
-                                text = parts.joinToString(" · "),
-                                style = WattType.MetricMono.copy(color = WattColors.Emerald),
-                            )
                         }
                     }
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(18.dp))
                 LivePowerSparkline(samples = state.batteryHistory)
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(18.dp))
 
-                // 3-up or 4-up metric wells
+                // 3-up metric wells with comfortable gap
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     val tempC = latest?.temperatureC ?: 0.0
                     val tempColor = when {

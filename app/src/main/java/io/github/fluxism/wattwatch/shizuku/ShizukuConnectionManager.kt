@@ -187,41 +187,32 @@ class ShizukuConnectionManager(private val appContext: Context) {
                     )
                     Log.i(TAG, "Direct root (su) connected — Shizuku bypassed")
                 } else {
+                    val errDetail = rootCandidate.lastError
                     runCatching { rootCandidate.destroy() }
                     if (!userStopped) {
-                        fallbackToShizuku()
+                        if (!trySilentShizukuFallback()) {
+                            _status.value = ShizukuStatus.Error(
+                                errDetail ?: "Root access denied. Allow WattWatch in Magisk / KernelSU / APatch, then tap Connect Root."
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    private fun fallbackToShizuku() {
+    private fun trySilentShizukuFallback(): Boolean {
         val resolvedPkg = getShizukuPackageName(appContext)
         if (resolvedPkg != null) {
             SystemGuardrails.registerProtectedPackage(resolvedPkg)
         }
         val binderAlive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-        if (!binderAlive) {
-            _status.value = if (resolvedPkg != null) {
-                ShizukuStatus.NotRunning
-            } else {
-                ShizukuStatus.NotInstalled
-            }
-            return
-        }
-        if (runCatching { Shizuku.isPreV11() }.getOrDefault(false)) {
-            _status.value = ShizukuStatus.Error("Shizuku v11+ is required.")
-            return
-        }
+        if (!binderAlive) return false
+        if (runCatching { Shizuku.isPreV11() }.getOrDefault(false)) return false
         val granted = runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
-
-        if (!granted) {
-            _status.value = ShizukuStatus.PermissionRequired
-            return
-        }
+        if (!granted) return false
 
         val current = forensicsService
         if (current != null && current.asBinder().pingBinder()) {
@@ -230,6 +221,7 @@ class ShizukuConnectionManager(private val appContext: Context) {
         } else {
             bindUserService()
         }
+        return true
     }
 
     fun requestPermission() {

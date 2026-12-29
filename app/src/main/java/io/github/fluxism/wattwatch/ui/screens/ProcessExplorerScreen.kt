@@ -268,21 +268,25 @@ fun ProcessExplorerScreen(
                             borderColor = WattColors.CobaltBorder,
                         ) {
                             Text(
-                                text = "Shizuku Required to Inspect Processes",
+                                text = if (state.isStoppedAll) "Monitoring Stopped to Save Battery" else "Direct Root Access Required",
                                 style = MaterialTheme.typography.titleSmall.copy(color = WattColors.CobaltDark),
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Android blocks regular apps from inspecting running processes and memory. Install and start the free Shizuku helper app (no root or PC needed) from the Live Pulse tab.",
+                                text = if (state.isStoppedAll) {
+                                    "All polling and the root shell are stopped for 0% background drain. Tap Resume to inspect running processes."
+                                } else {
+                                    "Grant root access to WattWatch in Magisk / KernelSU / APatch to inspect running processes and memory."
+                                },
                                 style = MaterialTheme.typography.bodySmall.copy(color = WattColors.InkPrimary),
                             )
                             Spacer(Modifier.height(10.dp))
                             androidx.compose.material3.Button(
-                                onClick = { viewModel.selectTab(io.github.fluxism.wattwatch.ui.AppTab.PULSE) },
+                                onClick = { viewModel.resumeMonitoring() },
                                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = WattColors.Cobalt),
                                 shape = RoundedCornerShape(10.dp),
                             ) {
-                                Text("Open Shizuku Setup")
+                                Text(if (state.isStoppedAll) "Resume & Inspect" else "Connect Root")
                             }
                         }
                     } else {
