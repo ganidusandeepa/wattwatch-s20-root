@@ -25,8 +25,8 @@ android {
         applicationId = "io.github.fluxism.wattwatch"
         minSdk = 30
         targetSdk = 37
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 6
-        versionName = (project.findProperty("versionName") as String?) ?: "1.2.2"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 7
+        versionName = (project.findProperty("versionName") as String?) ?: "1.3.0"
     }
 
     signingConfigs {
@@ -54,8 +54,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (hasReleaseSigning) {
-                signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
             }
         }
     }

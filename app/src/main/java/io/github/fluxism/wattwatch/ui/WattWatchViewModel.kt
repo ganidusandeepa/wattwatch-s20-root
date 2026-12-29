@@ -314,7 +314,9 @@ class WattWatchViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refreshFullForensics() {
-        if (_uiState.value.shizukuStatus !is ShizukuStatus.Connected) {
+        val current = _uiState.value
+        if (current.isRefreshingFull) return
+        if (current.shizukuStatus !is ShizukuStatus.Connected) {
             shizuku.refreshState()
             return
         }
@@ -703,6 +705,8 @@ class WattWatchViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun resolveIcon(packageName: String): Bitmap? = repo.resolveAppIcon(packageName)
+
+    suspend fun loadIcon(packageName: String): Bitmap? = repo.loadAppIcon(packageName)
 
     fun resolveName(packageName: String): String = repo.resolveAppName(packageName)
 

@@ -273,11 +273,12 @@ fun LivePowerSparkline(
         else -> WattColors.Cobalt
     }
 
-    val magnitudes = remember(samples) {
-        samples.map { abs(it.powerWatts).toFloat() }
+    val (magnitudes, peak, avg) = remember(samples) {
+        val list = samples.map { abs(it.powerWatts).toFloat() }
+        val p = list.maxOrNull() ?: 0f
+        val a = if (list.isNotEmpty()) list.average().toFloat() else 0f
+        Triple(list, p, a)
     }
-    val peak = magnitudes.maxOrNull() ?: 0f
-    val avg = if (magnitudes.isNotEmpty()) magnitudes.average().toFloat() else 0f
 
     Column(modifier = modifier.fillMaxWidth()) {
         Box(

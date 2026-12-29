@@ -561,12 +561,14 @@ fun ForensicsScreen(
                             style = MaterialTheme.typography.titleSmall.copy(color = WattColors.InkPrimary),
                         )
                         Spacer(Modifier.height(6.dp))
-                        val rankedApps = forensics.apps
-                            .sortedWith(
-                                compareByDescending<io.github.fluxism.wattwatch.data.model.AppForensicsEntry> { it.energyMah }
-                                    .thenByDescending { kr.uidUsageByUid[it.uid]?.totalCpuMs ?: 0L }
-                            )
-                            .take(20)
+                        val rankedApps = androidx.compose.runtime.remember(forensics.apps, kr.uidUsageByUid) {
+                            forensics.apps
+                                .sortedWith(
+                                    compareByDescending<io.github.fluxism.wattwatch.data.model.AppForensicsEntry> { it.energyMah }
+                                        .thenByDescending { kr.uidUsageByUid[it.uid]?.totalCpuMs ?: 0L }
+                                )
+                                .take(20)
+                        }
                         if (rankedApps.isEmpty()) {
                             Text("No per-app battery usage data yet.", style = MaterialTheme.typography.bodyMedium)
                         } else {

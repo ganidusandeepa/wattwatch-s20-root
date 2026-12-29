@@ -90,18 +90,45 @@ class ForensicsRepository(
 
     private val appMetaCache = ConcurrentHashMap<String, CachedAppMeta>()
     private val uidPrimaryPkgCache = ConcurrentHashMap<Int, String>()
-    private val iconCache = LruCache<String, Bitmap>(160)
+    private val iconCache = LruCache<String, Bitmap>(240)
+    private val missingIcons = ConcurrentHashMap.newKeySet<String>()
 
     fun resolveAppIcon(packageName: String): Bitmap? {
         iconCache.get(packageName)?.let { return it }
-        val drawable = runCatching { pm.getApplicationIcon(packageName) }.getOrNull() ?: return null
-        val bmp = drawableToBitmap(drawable, 96)
-        iconCache.put(packageName, bmp)
-        return bmp
+        if (missingIcons.contains(packageName)) return null
+        return null // Never block the UI thread with PackageManager IPC
+    }
+
+    suspend fun loadAppIcon(packageName: String): Bitmap? {
+        iconCache.get(packageName)?.let { return it }
+        if (missingIcons.contains(packageName)) return null
+        return withContext(Dispatchers.IO) {
+            iconCache.get(packageName)?.let { return@withContext it }
+            val drawable = runCatching { pm.getApplicationIcon(packageName) }.getOrNull()
+            if (drawable == null) {
+                missingIcons.add(packageName)
+                return@withContext null
+            }
+            val bmp = runCatching { drawableToBitmap(drawable, 72) }.getOrNull()
+            if (bmp == null) {
+                missingIcons.add(packageName)
+                return@withContext null
+            }
+            iconCache.put(packageName, bmp)
+            bmp
+        }
     }
 
     fun resolveAppName(packageName: String): String {
-        return getOrLoadMeta(packageName).appName
+        appMetaCache[packageName]?.let { return it.appName }
+        // Fast fallback without blocking UI thread on cold cache misses
+        return when (packageName) {
+            "android" -> "Android System"
+            "com.android.shell" -> "ADB Shell"
+            "root" -> "Kernel / Root"
+            else -> packageName.substringAfterLast('.')
+                .replaceFirstChar { ch -> ch.uppercase() }
+        }
     }
 
     fun resolvePackageForUid(uid: Int, hint: String? = null, uidMap: Map<Int, List<String>> = emptyMap()): String {
@@ -312,6 +339,20 @@ class ForensicsRepository(
 
             val alerts = buildDiagnosticAlerts(powerState, batteryStats, apps, events)
             val kernelReport = kernelReportDef.await()
+
+            // Pre-warm icons for top apps off the main thread so scrolling stays 120Hz smooth
+            for (entry in apps.take(40)) {
+                if (iconCache.get(entry.packageName) == null && !missingIcons.contains(entry.packageName)) {
+                    val drawable = runCatching { pm.getApplicationIcon(entry.packageName) }.getOrNull()
+                    if (drawable != null) {
+                        runCatching { drawableToBitmap(drawable, 72) }.getOrNull()?.let {
+                            iconCache.put(entry.packageName, it)
+                        }
+                    } else {
+                        missingIcons.add(entry.packageName)
+                    }
+                }
+            }
 
             FullForensicsSnapshot(
                 powerState = powerState,

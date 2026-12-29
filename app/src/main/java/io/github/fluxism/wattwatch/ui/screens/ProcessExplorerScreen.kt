@@ -105,10 +105,10 @@ fun ProcessExplorerScreen(
         }
     }
 
-    val totalProcs = allApps.sumOf { it.processes.size }
-    val totalRamGb = allApps.sumOf { it.totalPssKb } / (1024.0 * 1024.0)
-    val activeWlCount = allApps.count { it.hasActiveWakeLock }
-    val suspendedCount = allApps.count { it.isSuspended }
+    val totalProcs = remember(allApps) { allApps.sumOf { it.processes.size } }
+    val totalRamGb = remember(allApps) { allApps.sumOf { it.totalPssKb } / (1024.0 * 1024.0) }
+    val activeWlCount = remember(allApps) { allApps.count { it.hasActiveWakeLock } }
+    val suspendedCount = remember(allApps) { allApps.count { it.isSuspended } }
 
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
