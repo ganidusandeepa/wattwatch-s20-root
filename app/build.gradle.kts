@@ -25,8 +25,8 @@ android {
         applicationId = "io.github.fluxism.wattwatch"
         minSdk = 30
         targetSdk = 37
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 7
-        versionName = (project.findProperty("versionName") as String?) ?: "1.3.0"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 8
+        versionName = (project.findProperty("versionName") as String?) ?: "1.3.1"
     }
 
     signingConfigs {

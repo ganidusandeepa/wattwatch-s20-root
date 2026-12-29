@@ -85,5 +85,45 @@ class SysfsPowerSupplyParserTest {
         assertNotNull(result.inputPowerWatts)
         assertEquals(24.5, result.inputPowerWatts!!, 0.01)
         assertEquals("Direct Charge", result.inputSourceLabel)
+        assertTrue(result.isInputLiveMeasured)
+    }
+
+    @Test
+    fun keepsSamsungAcStaticMaxLimitSeparateFromLiveInputAndParsesSecLive() {
+        val raw = """
+            battery|type=Battery
+            battery|status=Charging
+            battery|batt_voltage_now=4150000
+            battery|batt_current_ua_now=3200000
+            ac|type=Mains
+            ac|online=1
+            ac|voltage_max=11000000
+            ac|current_max=3000000
+            SEC_LIVE|[ 1234.567] sec_battery_sysfs: batt_current_ua_now - Input(8920mV, 2140mA), Output(3200mA), ISys(410mA)
+        """.trimIndent()
+
+        val result = SysfsPowerSupplyParser.parse(raw)
+        assertTrue(result.isInputLiveMeasured)
+        assertEquals(8.92, result.inputVoltageVolts!!, 0.01)
+        assertEquals(2140.0, result.inputCurrentMa!!, 0.1)
+        assertEquals(19.0888, result.inputPowerWatts!!, 0.01)
+        assertEquals(410.0, result.sysLoadMa!!, 0.1)
+
+        // Static 11V x 3A = 33W ceiling stored separately
+        assertEquals(11.0, result.inputMaxVoltageVolts!!, 0.01)
+        assertEquals(3000.0, result.inputMaxCurrentMa!!, 0.1)
+        assertEquals(33.0, result.inputMaxPowerWatts!!, 0.01)
+
+        // Without SEC_LIVE, static 33W limit must NOT be reported as live input
+        val staticOnly = """
+            ac|type=Mains
+            ac|online=1
+            ac|voltage_max=11000000
+            ac|current_max=3000000
+        """.trimIndent()
+        val staticResult = SysfsPowerSupplyParser.parse(staticOnly)
+        assertFalse(staticResult.isInputLiveMeasured)
+        assertNull(staticResult.inputPowerWatts)
+        assertEquals(33.0, staticResult.inputMaxPowerWatts!!, 0.01)
     }
 }

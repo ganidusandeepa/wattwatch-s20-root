@@ -328,8 +328,8 @@ fun LivePulseScreen(
                     )
                 }
 
-                // Spacious 3-column Charger Input card when charging
-                if (latest?.isCharging == true && latest.inputPowerWatts != null) {
+                // Spacious 3-column Live Charger Input card (real measured only!)
+                if (latest?.isCharging == true && latest.isInputLiveMeasured && latest.inputPowerWatts != null) {
                     Spacer(Modifier.height(16.dp))
                     Surface(
                         color = WattColors.EmeraldSoft,
@@ -340,13 +340,25 @@ fun LivePulseScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = "${latest.inputSourceLabel ?: "Charger"} Input",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = WattColors.Emerald,
-                                ),
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "${latest.inputSourceLabel ?: "Live Charger"} Input",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = WattColors.Emerald,
+                                    ),
+                                )
+                                latest.sysLoadMa?.let { sysMa ->
+                                    Text(
+                                        text = "Phone load: ${"%.0f".format(sysMa)} mA",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = WattColors.InkSecondary),
+                                    )
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -384,6 +396,20 @@ fun LivePulseScreen(
                             }
                         }
                     }
+                }
+
+                // Show static negotiated ceiling separately so it's never confused with live input
+                if (latest?.isCharging == true && latest.inputMaxPowerWatts != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = buildString {
+                            append("Negotiated limit (max): ")
+                            latest.inputMaxVoltageVolts?.let { append("${"%.1f".format(it)} V") }
+                            latest.inputMaxCurrentMa?.let { append(" × ${"%.2f".format(it / 1000.0)} A") }
+                            append(" = ${"%.1f".format(latest.inputMaxPowerWatts)} W max")
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(color = WattColors.InkMuted),
+                    )
                 }
 
                 Spacer(Modifier.height(18.dp))

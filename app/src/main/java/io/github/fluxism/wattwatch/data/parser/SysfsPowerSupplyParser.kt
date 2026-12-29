@@ -21,6 +21,11 @@ data class SysfsPowerTelemetry(
     val inputPowerWatts: Double? = null,
     val inputSourceNode: String? = null,
     val inputSourceLabel: String? = null,
+    val isInputLiveMeasured: Boolean = false,
+    val sysLoadMa: Double? = null,
+    val inputMaxVoltageVolts: Double? = null,
+    val inputMaxCurrentMa: Double? = null,
+    val inputMaxPowerWatts: Double? = null,
     val isFromSysfs: Boolean = false,
 )
 
@@ -58,9 +63,14 @@ object SysfsPowerSupplyParser {
         if (raw.isNullOrBlank()) return SysfsPowerTelemetry()
 
         val supplies = LinkedHashMap<String, MutableMap<String, String>>()
+        var secLiveLine: String? = null
         for (line in raw.lineSequence()) {
             val trimmed = line.trim()
             if (trimmed.isEmpty()) continue
+            if (trimmed.startsWith("SEC_LIVE|")) {
+                secLiveLine = trimmed.removePrefix("SEC_LIVE|")
+                continue
+            }
             val sep = trimmed.indexOf('|')
             if (sep <= 0) continue
             val supplyName = trimmed.substring(0, sep).trim()
@@ -72,7 +82,7 @@ object SysfsPowerSupplyParser {
             if (value.isEmpty()) continue
             supplies.getOrPut(supplyName) { LinkedHashMap() }[key] = value
         }
-        if (supplies.isEmpty()) return SysfsPowerTelemetry()
+        if (supplies.isEmpty() && secLiveLine == null) return SysfsPowerTelemetry()
 
         // 1. Resolve battery / fuel-gauge readings
         val orderedBatteryNodes = buildList {
@@ -176,48 +186,76 @@ object SysfsPowerSupplyParser {
         var inputPowerW: Double? = null
         var inputNode: String? = null
         var inputLabel: String? = null
+        var isInputLive = false
+        var sysLoadMa: Double? = null
 
-        for (node in orderedInputNodes) {
-            val props = supplies[node] ?: continue
-            val online = props["online"]?.toIntOrNull()
-            val present = props["present"]?.toIntOrNull()
-            // Skip explicitly offline supplies when another supply may be active
-            if (online == 0) continue
-            if (online == null && present == 0) continue
+        var maxVoltageV: Double? = null
+        var maxCurrentMa: Double? = null
+        var maxPowerW: Double? = null
 
-            val v = parseVoltageVolts(
-                props["voltage_now"]
-                    ?: props["input_voltage_regulation"]
-                    ?: props["voltage_max"]
-            )
-            val i = parseCurrentMa(
-                props["current_now"]
-                    ?: props["input_current_now"]
-                    ?: props["input_current_limit"]
-                    ?: props["current_max"]
-            )
-            val pDirect = parsePowerWatts(props["power_now"])
-
-            val validV = v?.takeIf { it in 3.0..28.0 }
-            val validI = i?.takeIf { it in 10.0..12_000.0 }
-            val computedP = pDirect?.takeIf { it in 0.1..150.0 }
-                ?: if (validV != null && validI != null) (validV * validI) / 1000.0 else null
-
-            // Prefer actual measured voltage_now/current_now over static limits
-            val hasLiveMeasurement = props["voltage_now"] != null || props["current_now"] != null || props["input_current_now"] != null || props["power_now"] != null
-            if (computedP != null && (inputPowerW == null || hasLiveMeasurement)) {
-                inputVoltageV = validV
-                inputCurrentMa = validI
-                inputPowerW = computedP
-                inputNode = node
-                inputLabel = friendlyInputLabel(node, props["type"])
-                if (hasLiveMeasurement && validV != null && validI != null) {
-                    break
+        // Priority 1: Samsung sec_battery exact live Input(mV, mA), Output(mA), ISys(mA) from dmesg
+        secLiveLine?.let { live ->
+            val match = SEC_LIVE_REGEX.find(live)
+            if (match != null) {
+                val vinMv = match.groupValues[1].toDoubleOrNull() ?: 0.0
+                val iinMa = match.groupValues[2].toDoubleOrNull() ?: 0.0
+                val isysMa = match.groupValues[4].toDoubleOrNull() ?: 0.0
+                if (vinMv in 3000.0..28000.0 && iinMa in 10.0..12000.0) {
+                    inputVoltageV = vinMv / 1000.0
+                    inputCurrentMa = iinMa
+                    inputPowerW = (inputVoltageV!! * iinMa) / 1000.0
+                    inputNode = "sec-battery"
+                    inputLabel = "Live Charger"
+                    isInputLive = true
+                }
+                if (isysMa in 1.0..10000.0) {
+                    sysLoadMa = isysMa
                 }
             }
         }
 
-        val hasData = battVoltageV != null || battCurrentMa != null || inputPowerW != null
+        // Priority 2: Scan power_supply nodes for live measurements AND record static max limits separately
+        for (node in orderedInputNodes) {
+            val props = supplies[node] ?: continue
+            val online = props["online"]?.toIntOrNull()
+            val present = props["present"]?.toIntOrNull()
+            if (online == 0) continue
+            if (online == null && present == 0) continue
+
+            // Live measured values ONLY (never fall back to voltage_max / current_max!)
+            val liveV = parseVoltageVolts(props["voltage_now"])?.takeIf { it in 3.0..28.0 }
+            val liveI = parseCurrentMa(props["current_now"] ?: props["input_current_now"])?.takeIf { it in 10.0..12_000.0 }
+            val liveP = parsePowerWatts(props["power_now"])?.takeIf { it in 0.1..150.0 }
+                ?: if (liveV != null && liveI != null) (liveV * liveI) / 1000.0 else null
+
+            if (!isInputLive && liveP != null) {
+                inputVoltageV = liveV
+                inputCurrentMa = liveI
+                inputPowerW = liveP
+                inputNode = node
+                inputLabel = friendlyInputLabel(node, props["type"])
+                isInputLive = true
+            }
+
+            // Static negotiated ceiling / limit (stored separately so UI clearly says "Max Limit")
+            if (maxPowerW == null) {
+                val mv = parseVoltageVolts(props["voltage_max"] ?: props["input_voltage_regulation"])
+                    ?.takeIf { it in 3.0..28.0 }
+                val mi = parseCurrentMa(props["input_current_limit"] ?: props["current_max"])
+                    ?.takeIf { it in 10.0..12_000.0 }
+                if (mv != null && mi != null) {
+                    maxVoltageV = mv
+                    maxCurrentMa = mi
+                    maxPowerW = (mv * mi) / 1000.0
+                    if (inputLabel == null) {
+                        inputNode = node
+                        inputLabel = friendlyInputLabel(node, props["type"])
+                    }
+                }
+            }
+        }
+
+        val hasData = battVoltageV != null || battCurrentMa != null || inputPowerW != null || maxPowerW != null
         return SysfsPowerTelemetry(
             batteryVoltageVolts = battVoltageV,
             batteryCurrentMa = battCurrentMa,
@@ -232,6 +270,11 @@ object SysfsPowerSupplyParser {
             inputPowerWatts = inputPowerW,
             inputSourceNode = inputNode,
             inputSourceLabel = inputLabel,
+            isInputLiveMeasured = isInputLive,
+            sysLoadMa = sysLoadMa,
+            inputMaxVoltageVolts = maxVoltageV,
+            inputMaxCurrentMa = maxCurrentMa,
+            inputMaxPowerWatts = maxPowerW,
             isFromSysfs = hasData,
         )
     }
@@ -285,4 +328,8 @@ object SysfsPowerSupplyParser {
             else -> node
         }
     }
+
+    private val SEC_LIVE_REGEX = Regex(
+        """Input\((\d+)mV,\s*(\d+)mA\),\s*Output\((-?\d+)mA\),\s*ISys\((-?\d+)mA\)"""
+    )
 }

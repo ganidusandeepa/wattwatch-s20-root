@@ -167,6 +167,7 @@ class DirectRootForensicsService : IForensicsService.Stub() {
      */
     override fun readPowerSupplySnapshot(): String? {
         val cmd = """
+            batt_status=""
             for d in /sys/class/power_supply/*; do
               [ -d "${'$'}d" ] || continue
               s=${'$'}{d##*/}
@@ -174,10 +175,19 @@ class DirectRootForensicsService : IForensicsService.Stub() {
                 if [ -r "${'$'}d/${'$'}k" ]; then
                   v=""
                   read -r v < "${'$'}d/${'$'}k" 2>/dev/null
-                  [ -n "${'$'}v" ] && printf '%s|%s=%s\n' "${'$'}s" "${'$'}k" "${'$'}v"
+                  if [ -n "${'$'}v" ]; then
+                    printf '%s|%s=%s\n' "${'$'}s" "${'$'}k" "${'$'}v"
+                    [ "${'$'}s" = "battery" ] && [ "${'$'}k" = "status" ] && batt_status="${'$'}v"
+                  fi
                 fi
               done
             done
+            case "${'$'}batt_status" in
+              Charging|Full|charging|full)
+                dm=$(dmesg 2>/dev/null | grep 'batt_current_ua_now - Input(' | tail -n1)
+                [ -n "${'$'}dm" ] && printf 'SEC_LIVE|%s\n' "${'$'}dm"
+                ;;
+            esac
         """.trimIndent()
         val out = fastShell.exec(cmd, timeoutMs = 4_000L)
         return out.takeIf { it.isNotBlank() }

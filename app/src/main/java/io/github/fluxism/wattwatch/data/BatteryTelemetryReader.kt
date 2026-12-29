@@ -93,6 +93,11 @@ class BatteryTelemetryReader(private val context: Context) {
             inputCurrentMa = if (effectiveIsCharging) sysfs.inputCurrentMa else null,
             inputPowerWatts = if (effectiveIsCharging) sysfs.inputPowerWatts else null,
             inputSourceLabel = if (effectiveIsCharging) sysfs.inputSourceLabel else null,
+            isInputLiveMeasured = effectiveIsCharging && sysfs.isInputLiveMeasured,
+            sysLoadMa = if (effectiveIsCharging) sysfs.sysLoadMa else null,
+            inputMaxVoltageVolts = if (effectiveIsCharging) sysfs.inputMaxVoltageVolts else null,
+            inputMaxCurrentMa = if (effectiveIsCharging) sysfs.inputMaxCurrentMa else null,
+            inputMaxPowerWatts = if (effectiveIsCharging) sysfs.inputMaxPowerWatts else null,
         )
     }
 

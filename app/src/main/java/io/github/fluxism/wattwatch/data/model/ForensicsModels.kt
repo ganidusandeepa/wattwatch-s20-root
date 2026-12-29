@@ -19,6 +19,11 @@ data class BatteryTelemetrySample(
     val inputCurrentMa: Double? = null,
     val inputPowerWatts: Double? = null,
     val inputSourceLabel: String? = null,
+    val isInputLiveMeasured: Boolean = false,
+    val sysLoadMa: Double? = null,
+    val inputMaxVoltageVolts: Double? = null,
+    val inputMaxCurrentMa: Double? = null,
+    val inputMaxPowerWatts: Double? = null,
 )
 
 data class ActiveWakeLock(
